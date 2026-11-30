@@ -21,3 +21,7 @@ __pycache__/
 !/docs/validation/stage3-cli-merged.log
 !/docs/validation/stage3-cli-persistent.log
 !/docs/validation/stage3-cli-missing.log
+
+# 外部trace文件
+shared-replay*/
+shared-replay*.zip
