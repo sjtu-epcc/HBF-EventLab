@@ -25,6 +25,34 @@ python experiments/capacity/plot.py out/capacity-smoke --case fragment_round_rob
 
 热图分别显示原始逻辑DLU成功比例和组装上下文超时比例，色轴固定0—1。缺失、运行限额、停滞和脚本错误单元格标灰，不冒充0。资源图分别显示命令credit、Pending阶段和Bank忙闲。
 
+### 三维柱状图
+
+新增 `plot_3d.py` 从已有实验结果绘制三维柱状图，运行实验与绘图相互独立：
+
+```sh
+python experiments/capacity/plot_3d.py out/capacity-smoke
+```
+
+每个输入顺序、Pending 上限和 program 时长切片生成一张双面板图，
+分别显示原始 DLU 成功比例和组装上下文超时比例。两个水平轴是 Host 打开
+DLU 上限与 Selected MOCS，采用等距分类位置；柱高与颜色均映射至固定的
+0—1 区间。0.0 为白色，1.0 为深蓝色，关闭光照阴影以保持颜色与比例一致。
+零值用白色底面表示；缺失或 harness 错误显示斜线灰底 N/A，未完成模拟显示 C，
+未定义比例显示短横线，不以零值替代。
+
+默认输出到实验目录的 `plots_3d/`，包含 PDF、300 dpi PNG、可编辑 SVG，以及
+记录输入哈希、绘图参数和软件版本的 `plot-provenance.json`。支持选择切片、
+颜色、相机角度和数值标注，例如：
+
+```sh
+python experiments/capacity/plot_3d.py out/capacity-round1 \
+  --pending 8 --program-ps 500000 --color '#084594' \
+  --elev 25 --azim -55 --annotate
+```
+
+`--output` 指定图片目录；`--order` 选择输入顺序；`--formats pdf png svg`
+选择输出格式。重复绘图会覆盖同名图片及本次绘图记录，不修改原始实验数据。
+
 完整建议矩阵有648组：
 
 ```powershell
@@ -32,6 +60,37 @@ python experiments/capacity/run.py --cli build/Release/hbf_eventlab_cli.exe --pl
 ```
 
 可以复制并修改计划JSON，先选少量切片。`--max-cases N`只运行计划前N组，manifest会明确标记扫描未完成；`--timeout-seconds`是每个模拟器进程的墙钟保护，不是模拟时间。默认120秒，较慢机器或大计划应提高。
+
+`--jobs N` 可并发运行 N 个独立模拟器进程（默认 1）。每个配置和 workload
+保持不变，汇总仍按计划顺序保存；manifest 记录并发数、单例超时与执行命令。
+并发运行的 `process_wall_seconds` 不作为模拟器执行性能基准。完整矩阵示例：
+
+```sh
+python experiments/capacity/run.py --cli build-paper-release-20261026/hbf_eventlab_cli \
+  --plan experiments/capacity/plans/round1.json --jobs 16 \
+  --output ../HBF-paper/results/2026-11-03_capacity/round1
+python experiments/capacity/plot_3d.py ../HBF-paper/results/2026-11-03_capacity/round1
+```
+
+### 参数覆盖结果矩阵
+
+`plot_coverage.py` 将完整参数扫描合并为一张英文表格图，包含合并表头和完整
+网格线。文字统一使用 DejaVu Sans、7 pt、常规字重；图中仅保留表格标签、
+色标与字母含义，不显示统计摘要、读图示例或底部说明。
+
+在包含 `HBF-EventLab` 和 `HBF-paper` 的项目根目录运行：
+
+```sh
+/usr/bin/python3 -B HBF-EventLab/experiments/capacity/plot_coverage.py \
+  HBF-paper/results/2026-11-03_capacity/round1
+```
+
+输出为实验目录 `plots_coverage_preview/` 下的
+`capacity-configuration-outcomes-preview.{png,pdf,svg}`，同名图会被重新生成。
+`--output` 可指定其他输出目录，`--formats` 可选择文件格式。
+颜色表示原始 DLU 成功比例；T/P 分别表示出现组装超时或 Pending 满拒绝，
+TP 表示两类事件均出现，灰色 N/A 表示无有效观测。
+脚本复用原始结果与配置校验，并保存逐格记录及绘图来源哈希。
 
 ## 固定条件与扫描变量
 

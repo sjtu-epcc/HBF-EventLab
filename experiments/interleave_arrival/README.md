@@ -93,6 +93,35 @@ CLI exit 0/2/3/4 分别保存为成功排空、失败排空、停滞、达到限
 
 ## 绘图
 
+### 完成时间柱状对比与机制结构图
+
+新的 [plot_completion.py](plot_completion.py) 按输入大小分面：横轴为 Host 64B 片段释放间隔 Δ，组内四根柱对应四种交织粒度。横轴是等距分类轴，单位 ns；纵轴为模拟时间，单位 μs，使用线性刻度。
+
+- `completion-time-comparison`：从首次计划释放（`t=0`）到全部原始逻辑片段成功完成的时间，即成功 workload 的 `max(logical_work.finished)`。含失败／取消的配置没有成功完成时间，在对应位置标 `F`，不绘制零值柱。
+- `terminal-time-comparison`：所有原始逻辑片段终结的时间，保留失败／取消配置的实际终结时刻，以斜线柱和 `F` 标识。提前取消后的较短终结时间不能当作成功完成更快。
+- 未完成的运行标 `C`，缺失或 harness error 标 `N/A`；都不当作零时间。`simulation_end_ps` 是模拟器排空时刻，不用作这里的完成时间。
+- `completion-values.csv` 保存所有计划配置的绘图数值和状态；原始 `summary.json` 的 `logical_completion_ps` 对失败配置也有值，因此新脚本先检查结果再决定是否绘制成功完成时间。
+
+[plot_mechanism.py](plot_mechanism.py) 生成矢量结构图，包含四个 Channel 的实际写路径、同一组连续地址的片段分布、以及默认 `16KiB / Δ=50ns / I=64B和4096B` 的逐 Channel 真实组装时间线。灰色线是计划释放跨度，彩色线使用统计中的 `opened_at`、`ready_at` 和 `retired_at`。图中特别区分组装收齐、Bank erase/program 与 Host 完成；erase 可与片段收集重叠，program 需满足 Ready、erase 完成及页写入顺序。可用 `--size-bytes` 和 `--delta-ps` 选择其他已运行案例。
+
+两套脚本默认生成 PDF、SVG 和 300dpi PNG，写入 `RUN/plots_completion/`；PDF/SVG 可用于论文排版。可通过 `--output` 和 `--formats pdf svg png` 调整。共同输入检查位于 [plot_common.py](plot_common.py)：核对原始统计和配置哈希，从原始逻辑片段重算终结时间及成功／失败计数。各图另存 provenance JSON，记录输入、脚本和输出 SHA-256。机制图的实际观察值另存 `mechanism-evidence.csv`。
+
+本次 Linux 完整扫描与绘图命令（在 `HBF-EventLab` 中执行）：
+
+```bash
+RUN=../HBF-paper/results/2026-11-03_interleave/round1
+python3 experiments/interleave_arrival/run.py \
+  --cli build-paper-release-20261026/hbf_eventlab_cli \
+  --plan experiments/interleave_arrival/plans/round1.json \
+  --output "$RUN"
+MPLCONFIGDIR=/tmp/hbf-interleave-mpl /usr/bin/python3 experiments/interleave_arrival/plot_completion.py "$RUN"
+MPLCONFIGDIR=/tmp/hbf-interleave-mpl /usr/bin/python3 experiments/interleave_arrival/plot_mechanism.py "$RUN"
+```
+
+重做实验时更换 `RUN` 为尚不存在的目录；单独重绘可以沿用已有目录。以上 `/usr/bin/python3` 使用本机已安装的 Matplotlib/NumPy，其他环境应换成安装了绘图依赖的 Python。
+
+### 原有诊断图
+
 绘图是独立后处理，需要可选绘图依赖 matplotlib 和 NumPy；不影响核心构建和 CTest：
 
 ```powershell

@@ -74,6 +74,31 @@ Linux 单配置构建通常使用 `--cli build/hbf_eventlab_cli`。输出目录�
 
 ## 绘图与测试
 
+新的 [plot_timeslices.py](plot_timeslices.py) 使用真实记录生成时间片图（Gantt 图），按 FCFS / Fill-open 上下排列、共用时间轴，颜色区分页 A、B，填充方式区分状态：
+
+- `batched-timeslices`：成批输入的 Host 移交事件、DLU 收片／Ready 等待／program 区间、Bank erase/program 区间，以及 Host 最终完成时刻。
+- `sparse-timeslices`：稀疏输入的相同视图，用作无候选竞争的对照。
+- `batched-send-zoom`：放大 2μs 同时释放的 64 条请求，以 ns 展示真实移交顺序和 A Ready 时刻。
+
+Host 行中的短竖线是瞬时 `handoff` 事件，不表示人为设置的时间片宽度或链路忙时长。DLU 收片区间为 `opened→ready`，Ready 等待为 `ready→program_started`，program 为 `program_started→programmed`，末尾虚线延伸至该页全部逻辑片段在 Host 完成；Bank 区间采用 `issued_at→completed_at`。空闲间隔保留原始长度，不压缩时间轴。这里的“时间片图”是事件／状态时间线，不引入新的分时调度机制。
+
+默认输出到 `RUN/plots_timeslices/`，每张图均有 PDF、SVG 和 300dpi PNG；另有原始 ps 精度的 `timeslice-intervals.csv`、`handoff-events.csv` 以及输入／脚本／输出 SHA-256 记录。脚本校验原始统计、trace 和有效配置，在临时目录复用分析器重算并核对摘要，不修改原有实验 CSV。可用 `--output` 指定目录，或用 `--formats pdf svg png` 选择格式。
+
+本机 Linux 运行和新绘图命令（在 `HBF-EventLab` 执行）：
+
+```bash
+RUN=../HBF-paper/results/2026-11-03_arrival-policy/round1
+python3 experiments/arrival_policy/run.py \
+  --cli build-paper-release-20261026/hbf_eventlab_cli \
+  --output "$RUN"
+MPLCONFIGDIR=/tmp/hbf-arrival-policy-mpl /usr/bin/python3 \
+  experiments/arrival_policy/plot_timeslices.py "$RUN"
+```
+
+重新实验需使用尚不存在的 `RUN` 目录；仅重新绘图可直接沿用原有目录。`/usr/bin/python3` 是本机安装了 Matplotlib/NumPy 的解释器，其他环境应使用安装了绘图依赖的 Python。
+
+原有累计曲线绘图与测试命令仍保留：
+
 ```powershell
 python -m pip install -e ".[plots]"
 python experiments/arrival_policy/plot.py out/arrival-policy-minimal

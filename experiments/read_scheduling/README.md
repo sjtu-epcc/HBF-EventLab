@@ -55,6 +55,40 @@ python experiments/read_scheduling/plot.py out/read-scheduling-minimal
 - `summary.csv/json`：逐案例指标；`process_wall_seconds` 与模拟 Tick 分开。
 - `figures/contention`、`window_gating`、`window_triggers`、`cache_removal`，各有 PNG/SVG。
 
+## 新版时间片图
+
+[plot_timeslices.py](plot_timeslices.py) 从经过哈希检查的原始统计重新分析，生成状态／资源区间的时间片图（Gantt 图），五张图覆盖完整的 14 个案例：
+
+| 图名 | 内容 |
+|---|---|
+| `scheduling-timeslices` | 三行窗口等待 0/50/1000ns × 两列 NAND FCFS/read-priority，展示 W DLU、读请求和同一 Bank 的时间线 |
+| `nonpreemptive-timeslices` | 读在 program 发射后到达，两种策略不能抢占已执行的操作 |
+| `window-trigger-timeslices` | timer、数量阈值、三个读的尾部、单读尾部，使用同一 ns 横轴比较 |
+| `batch-hint-timeslices` | 相同单读输入在 Regular 和显式 tail-Batch 提示下的时间线 |
+| `cache-removal-timeslices` | 同页三读的整体时间线，以及 sense 完成、Cache pin 和 R3 移出窗口的局部放大图 |
+
+横轴从 **10μs 测量起点**计时；初始化仍保留在原始统计中，但不纳入图中测量区间。调度图使用 μs，窗口／Cache 图使用 ns。两种策略采用相同横轴范围，空闲时间不压缩。
+
+- 读窗口柱使用 `window_entered_at→window_left_at`；真实释放标三角，未释放就移出标叉号。零等待只保留事件标记，不人为增加柱宽。
+- 斜线区间是窗口离开后等待服务，以及写 DLU Ready 后等待 program；sense、program、erase 均使用真实操作起止时刻。
+- Cache 菱形是 `service_at`（pin/start），不代表读已完成，也不生成虚假的 Bank 占用柱。点状尾线延伸到真实响应交付，其中可能包含 Cache access 和响应等待。
+- 空心圆为 Host 原始释放时刻，实心圆为读响应交付／写逻辑完成。W DLU 的组装区间从实际 `opened_at` 开始。
+
+默认输出到 `RUN/plots_timeslices/`，每张图提供 PDF、SVG 和 300dpi PNG。`timeslice-intervals.csv`、`timeslice-events.csv`、`read-milestones.csv` 保存原始 ps 精度的绝对时间；`timeslices-provenance.json` 记录输入、脚本和图表哈希及案例覆盖关系。重分析不修改原有 CSV。支持 `--output` 和 `--formats pdf svg png`。
+
+本机 Linux 命令（在 `HBF-EventLab` 目录执行）：
+
+```bash
+RUN=../HBF-paper/results/2026-11-03_read-scheduling/round1
+python3 experiments/read_scheduling/run.py \
+  --cli build-paper-release-20261026/hbf_eventlab_cli \
+  --output "$RUN"
+MPLCONFIGDIR=/tmp/hbf-read-scheduling-mpl /usr/bin/python3 \
+  experiments/read_scheduling/plot_timeslices.py "$RUN"
+```
+
+重新实验需更换为尚不存在的 `RUN` 目录；仅重绘时直接使用原目录。`/usr/bin/python3` 是本机安装了 Matplotlib/NumPy 的解释器，其他环境使用安装了绘图依赖的 Python。
+
 ## 预期结果与解释
 
 当前功能参数下，50 ns 窗口的竞争例子中，R 的端到端延迟为 FCFS 1.403534 μs、读优先 0.903534 μs；W 的 program 完成时刻分别为 11.501767 μs、11.601767 μs。窗口 0 ns 与 50 ns 的实际介质顺序相同，因为两者都在 Bank 空闲前释放。窗口 1000 ns 时，两种策略都先 program，再 sense。

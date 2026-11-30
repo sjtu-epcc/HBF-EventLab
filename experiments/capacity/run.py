@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import platform
 import subprocess
@@ -61,12 +62,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True, help="new directory, e.g. out/capacity-smoke")
     parser.add_argument("--timeout-seconds", type=float, default=120, help="wall-clock process timeout per case")
     parser.add_argument("--max-cases", type=int, help="run only a prefix; the run is explicitly marked incomplete")
+    parser.add_argument("--jobs", type=int, default=1, help="independent CLI processes (default: 1); concurrent wall times are not benchmarks")
     args = parser.parse_args(argv)
     try:
         cli, out = args.cli.resolve(strict=True), args.output.resolve()
         if not cli.is_file() or out.exists():
             raise ValueError("CLI must be a file and output must be a new directory")
-        if not 0 < args.timeout_seconds < float("inf") or (args.max_cases is not None and args.max_cases <= 0):
+        if not 0 < args.timeout_seconds < float("inf") or (args.max_cases is not None and args.max_cases <= 0) or args.jobs <= 0:
             raise ValueError("limits must be positive and finite")
         plan = validate_plan(json.loads(args.plan.read_text(encoding="utf-8-sig")))
     except (OSError, ValueError) as error:
@@ -83,17 +85,26 @@ def main(argv: list[str] | None = None) -> int:
                 "scan_complete": False, "cli": str(cli), "cli_sha256": digest(cli),
                 "git": git_info(), "python": sys.version, "platform": platform.platform(),
                 "script_sha256": script_hashes(HERE),
+                "command": [sys.executable, *sys.argv], "working_directory": str(Path.cwd()),
+                "parallel_jobs": args.jobs, "timeout_seconds_per_case": args.timeout_seconds,
                 "workload_sha256": {p.name: digest(p) for p in sorted(traces.glob("*.txt"))}}
     write_json(out / "manifest.json", manifest)
+    completed = {}
     rows = []
-    for index, case in enumerate(selected, 1):
-        row = run_case(cli, out / "cases" / case_name(case), traces / f'{case["order"]}.txt', plan, case, args.timeout_seconds)
-        rows.append(row)
-        csv_rows(out / "summary.csv", rows)
-        write_json(out / "summary.json", rows)
-        print(f'[{index}/{len(selected)}] {row["case"]}: {row.get("stop_reason", row["analysis_status"])} '
-              f'success={row.get("successful_dlus", "?")}/{plan["dlus"]} '
-              f'timeouts={row.get("timeout_contexts", "?")} 0x4={row.get("pending_limit_responses", "?")}', flush=True)
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = {pool.submit(run_case, cli, out / "cases" / case_name(case),
+                               traces / f'{case["order"]}.txt', plan, case, args.timeout_seconds): index
+                   for index, case in enumerate(selected)}
+        for future in as_completed(futures):
+            row = future.result()
+            completed[futures[future]] = row
+            # Preserve plan ordering independently of process completion order.
+            rows = [completed[index] for index in sorted(completed)]
+            csv_rows(out / "summary.csv", rows)
+            write_json(out / "summary.json", rows)
+            print(f'[{len(rows)}/{len(selected)}] {row["case"]}: {row.get("stop_reason", row["analysis_status"])} '
+                  f'success={row.get("successful_dlus", "?")}/{plan["dlus"]} '
+                  f'timeouts={row.get("timeout_contexts", "?")} 0x4={row.get("pending_limit_responses", "?")}', flush=True)
     errors = sum(r["analysis_status"] != "ok" for r in rows)
     manifest.update(finished_cases=len(rows), harness_errors=errors, scan_complete=len(rows) == len(matrix) and not errors)
     write_json(out / "manifest.json", manifest)
