@@ -1,0 +1,438 @@
+diff --git a/src/gpgpu-sim/dram.cc b/src/gpgpu-sim/dram.cc
+--- a/src/gpgpu-sim/dram.cc
++++ b/src/gpgpu-sim/dram.cc
+@@ -65,6 +65,8 @@
+   banks_1time = 0;
+   banks_acess_total = 0;
+   banks_acess_total_after = 0;
++  banks_time_rw = 0;
++  banks_access_rw_total = 0;
+   banks_time_ready = 0;
+   banks_access_ready_total = 0;
+   issued_two = 0;
+@@ -134,6 +136,7 @@
+   n_wr = 0;
+   n_wr_WB = 0;
+   n_rd_L2_A = 0;
++  n_ref = 0;
+   n_req = 0;
+   max_mrqs_temp = 0;
+   bwutil = 0;
+diff --git a/src/gpgpu-sim/gpu-sim.cc b/src/gpgpu-sim/gpu-sim.cc
+--- a/src/gpgpu-sim/gpu-sim.cc
++++ b/src/gpgpu-sim/gpu-sim.cc
+@@ -52,7 +52,11 @@
+ #include "icnt_wrapper.h"
+ #include "l2cache.h"
+ #include "replay_probe.h"
++#include "sm_wait_probe.h"
++SmWaitProfile sm_detail;
+ static void replay_probe_report() {
++  sm_detail.report();
++  if (sm_detail.enabled || sm_detail.fast) sm_detail = SmWaitProfile();
+   if (probe.bench && probe.started) {
+     const auto elapsed = std::chrono::steady_clock::now() - probe.start;
+     fprintf(stderr, "KERNEL_WALL_NS %lld\n",
+@@ -2312,6 +2316,10 @@
+ 
+   if (clock_mask & CORE) {
+     {
++    if (sm_detail.enabled) {
++      sm_detail.begin(gpu_tot_sim_cycle + gpu_sim_cycle, probe.audit && probe.prior_quiet && !probe.moved);
++    }
++    SmClusterTimer cluster_timer;
+     ProbeTimer timer(2);
+     // L1 cache + shader core pipeline stages
+     m_power_stats->pwr_mem_stat->core_cache_stats[CURRENT_STAT_IDX].clear();
+@@ -2369,6 +2377,8 @@
+       const auto insn = gpu_sim_insn;
+       if (probe.prior_owned && !probe.moved && probe.prior_insn == insn)
+         ++probe.possible;
++      if (sm_detail.enabled)
++        sm_detail.finish(probe.prior_quiet && !probe.moved && probe.prior_insn == insn);
+       if (probe.prior_quiet && !probe.moved && probe.prior_insn == insn)
+         ++probe.quiet;
+       bool q = probe.owned && !get_more_cta_left() && !icnt_busy();
+diff --git a/src/gpgpu-sim/scoreboard.cc b/src/gpgpu-sim/scoreboard.cc
+--- a/src/gpgpu-sim/scoreboard.cc
++++ b/src/gpgpu-sim/scoreboard.cc
+@@ -27,6 +27,7 @@
+ // POSSIBILITY OF SUCH DAMAGE.
+ 
+ #include "scoreboard.h"
++#include "sm_wait_probe.h"
+ #include "../cuda-sim/ptx_sim.h"
+ #include "shader.h"
+ #include "shader_trace.h"
+@@ -126,6 +127,7 @@
+  * true if WAW or RAW hazard (no WAR since in-order issue)
+  **/
+ bool Scoreboard::checkCollision(unsigned wid, const class inst_t* inst) const {
++  SmStageTimer measure(SmWaitProfile::scoreboard);
+   // Get list of all input and output registers
+   std::set<int> inst_regs;
+ 
+diff --git a/src/gpgpu-sim/shader.cc b/src/gpgpu-sim/shader.cc
+--- a/src/gpgpu-sim/shader.cc
++++ b/src/gpgpu-sim/shader.cc
+@@ -32,6 +32,7 @@
+ 
+ #include "shader.h"
+ #include "replay_probe.h"
++#include "sm_wait_probe.h"
+ #include <float.h>
+ #include <limits.h>
+ #include <string.h>
+@@ -507,6 +508,8 @@
+ 
+ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
+                              bool reset_not_completed) {
++  wait_valid = false;
++
+   if (reset_not_completed) {
+     m_not_completed = 0;
+     m_active_threads.reset();
+@@ -1158,6 +1161,7 @@
+   return true;
+ }
+ void shader_core_ctx::issue() {
++  SmStageTimer measure(SmWaitProfile::scheduler);
+   observe_sm = get_not_completed() && get_kernel() && eventlab_reads_observed(m_gpu);
+   if (observe_sm) any_ready = any_issued = false;
+   // Ensure fair round robin issu between schedulers
+@@ -1631,6 +1635,7 @@
+ }
+ 
+ void lrr_scheduler::order_warps() {
++  SmStageTimer measure(SmWaitProfile::warp_order);
+   order_lrr(m_next_cycle_prioritized_warps, m_supervised_warps,
+             m_last_supervised_issued, m_supervised_warps.size());
+ }
+@@ -1752,6 +1757,7 @@
+ }
+ 
+ void shader_core_ctx::read_operands() {
++  SmStageTimer measure(SmWaitProfile::operands);
+   for (unsigned int i = 0; i < m_config->reg_file_port_throughput; ++i)
+     m_operand_collector.step();
+ }
+@@ -1845,6 +1851,7 @@
+ }
+ 
+ void shader_core_ctx::execute() {
++  SmStageTimer measure(SmWaitProfile::execute);
+   for (unsigned i = 0; i < num_result_bus; i++) {
+     *(m_result_bus[i]) >>= 1;
+   }
+@@ -1970,6 +1977,7 @@
+ }
+ 
+ void shader_core_ctx::writeback() {
++  SmStageTimer measure(SmWaitProfile::writeback);
+   unsigned max_committed_thread_instructions =
+       m_config->warp_size *
+       (m_config->pipe_widths[EX_WB]);  // from the functional units
+@@ -2891,6 +2899,7 @@
+ }
+ */
+ void ldst_unit::cycle() {
++  SmStageTimer measure(SmWaitProfile::load_store);
+   writeback();
+ 
+   for (unsigned stage = 0; (stage + 1) < m_pipeline_depth; stage++)
+@@ -3720,28 +3729,100 @@
+   max_tensor_core_latency = tensor_latency;
+ }
+ 
++// A valid certificate lives only between input deliveries to this core. All
++// schedulers run once on entry, so the cached stall classes include empty schedulers.
++bool shader_core_ctx::stable_scoreboard_wait() {
++  if (!m_memory_config->hbf_enabled || m_gpu->get_config().g_power_simulation_enabled ||
++      Trace::enabled || std::strcmp(m_config->gpgpu_scheduler_string,"lrr") != 0 ||
++      !waiting_on_memory() || !m_operand_collector.idle()) return false;
++  for (auto &stage : m_pipeline_reg) if (stage.has_ready()) return false;
++  for (auto *unit : m_fu) {
++    // The LD/ST pipeline has its own queue checks in waiting_on_memory().
++    if (unit != m_ldst_unit && !unit->idle_for_wait()) return false;
++  }
++  bool has_warp = false;
++  for (auto *warp : m_warp) {
++    if (warp->done_exit()) continue;
++    has_warp = true;
++    if (warp->get_membar() || warp->get_n_atomic() || !warp->stores_done() ||
++        warp->m_waiting_ldgsts || warp_waiting_at_barrier(warp->get_warp_id())) return false;
++  }
++  return has_warp;
++}
++
++void shader_core_ctx::record_wait_state() const {
++  static FILE *file = []() -> FILE* {
++    const char *name = std::getenv("HBF_SM_STATE_LOG");
++    if (!name) return nullptr;
++    FILE *out = std::fopen(name,"w");
++    if (!out) std::abort();
++    return out;
++  }();
++  if (file) std::fprintf(file,"%llu %u %u %u %u %d %llu %llu %llu %llu\n",
++      (unsigned long long)(m_gpu->gpu_tot_sim_cycle+m_gpu->gpu_sim_cycle),m_sid,
++      Issue_Prio,m_operand_collector.phase(),m_ldst_unit->writeback_phase(),m_last_warp_fetched,
++      (unsigned long long)m_stats->shader_cycle_distro[0],(unsigned long long)m_stats->shader_cycle_distro[1],
++      (unsigned long long)m_stats->shader_cycle_distro[2],(unsigned long long)m_gpu->gpu_sim_insn);
++}
++
+ void shader_core_ctx::cycle() {
+   if (!isactive() && get_not_completed() == 0) return;
+ 
+   m_stats->shader_cycles[m_sid]++;
++  if (wait_valid) {
++    if (sm_detail.verify && !stable_scoreboard_wait()) std::abort();
++    // Ordinary writeback keeps the duty-cycle and retired-instruction snapshots.
++    writeback();
++    m_ldst_unit->advance_idle_cache_clocks();
++    m_operand_collector.advance_empty(m_config->reg_file_port_throughput);
++    m_stats->shader_cycle_distro[0] += wait_idle_schedulers;
++    m_stats->shader_cycle_distro[1] += wait_raw_schedulers;
++    if (get_kernel() && eventlab_reads_observed(m_gpu))
++      eventlab_observe_sm(m_gpu,get_kernel()->get_uid(),get_sid(),
++                          m_gpu->gpu_tot_sim_cycle+m_gpu->gpu_sim_cycle,false,false);
++    Issue_Prio = (Issue_Prio + 1) % schedulers.size();
++    for (unsigned i=0; i<m_config->inst_fetch_throughput; ++i) m_L1I->cycle();
++    ++sm_detail.skipped;
++    record_wait_state();
++    return;
++  }
++  // Retry the relatively expensive certificate periodically on the slow path.
++  const bool arm = sm_detail.fast && !(m_gpu->gpu_sim_cycle % 32) && stable_scoreboard_wait();
++  const unsigned old_idle = arm ? m_stats->shader_cycle_distro[0] : 0;
++  const unsigned old_raw = arm ? m_stats->shader_cycle_distro[1] : 0;
+   writeback();
+   execute();
+   read_operands();
+   issue();
+-  for (unsigned int i = 0; i < m_config->inst_fetch_throughput; ++i) {
+-    decode();
+-    fetch();
+-  }
++  {
++    SmStageTimer measure(SmWaitProfile::front_end);
++    for (unsigned int i = 0; i < m_config->inst_fetch_throughput; ++i) {
++      decode();
++      fetch();
++    }
++  }
++  if (arm) {
++    wait_idle_schedulers = m_stats->shader_cycle_distro[0] - old_idle;
++    wait_raw_schedulers = m_stats->shader_cycle_distro[1] - old_raw;
++    wait_valid = wait_raw_schedulers && wait_idle_schedulers + wait_raw_schedulers == schedulers.size();
++    if (wait_valid) ++sm_detail.armed;
++  }
++  record_wait_state();
+ }
+ 
+ // Flushes all content of the cache to memory
+ 
+-void shader_core_ctx::cache_flush() { m_ldst_unit->flush(); }
+-
+-void shader_core_ctx::cache_invalidate() { m_ldst_unit->invalidate(); }
++void shader_core_ctx::cache_flush() {
++  wait_valid = false;
++ m_ldst_unit->flush(); }
++
++void shader_core_ctx::cache_invalidate() {
++  wait_valid = false;
++ m_ldst_unit->invalidate(); }
+ 
+ // modifiers
+ std::list<opndcoll_rfu_t::op_t> opndcoll_rfu_t::arbiter_t::allocate_reads() {
++  SmStageTimer measure(SmWaitProfile::rf_arbiter);
+   std::list<op_t>
+       result;  // a list of registers that (a) are in different register banks,
+                // (b) do not go to the same operand collector
+@@ -4058,6 +4139,8 @@
+ }
+ 
+ void shader_core_ctx::decrement_atomic_count(unsigned wid, unsigned n) {
++  if (wait_valid) ++sm_detail.wakes;
++  wait_valid = false;
+   assert(m_warp[wid]->get_n_atomic() >= n);
+   m_warp[wid]->dec_n_atomic(n);
+ }
+@@ -4065,6 +4148,8 @@
+ void shader_core_ctx::broadcast_barrier_reduction(unsigned cta_id,
+                                                   unsigned bar_id,
+                                                   warp_set_t warps) {
++  wait_valid = false;
++
+   for (unsigned i = 0; i < m_config->max_warps_per_shader; i++) {
+     if (warps.test(i)) {
+       const warp_inst_t *inst =
+@@ -4078,6 +4163,8 @@
+ bool shader_core_ctx::fetch_unit_response_buffer_full() const { return false; }
+ 
+ void shader_core_ctx::accept_fetch_response(mem_fetch *mf) {
++  if (wait_valid) ++sm_detail.wakes;
++  wait_valid = false;
+   mf->set_status(IN_SHADER_FETCHED,
+                  m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+   m_L1I->fill(mf, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+@@ -4088,6 +4175,8 @@
+ }
+ 
+ void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
++  if (wait_valid) ++sm_detail.wakes;
++  wait_valid = false;
+   m_ldst_unit->fill(mf);
+ }
+ 
+@@ -4571,6 +4660,7 @@
+ 
+ float simt_core_cluster::get_current_occupancy(
+     unsigned long long &active, unsigned long long &total) const {
++  SmStageTimer measure(SmWaitProfile::occupancy);
+   float aggregate = 0.f;
+   for (unsigned i = 0; i < m_config->n_simt_cores_per_cluster; i++) {
+     aggregate += m_core[i]->get_current_occupancy(active, total);
+diff --git a/src/gpgpu-sim/shader.h b/src/gpgpu-sim/shader.h
+--- a/src/gpgpu-sim/shader.h
++++ b/src/gpgpu-sim/shader.h
+@@ -654,6 +654,12 @@
+ 
+   // modifiers
+   bool writeback(warp_inst_t &warp);
++  bool idle() const {
++    for (auto *cu : m_cu) if (!cu->is_free()) return false;
++    return m_arbiter.idle();
++  }
++  unsigned phase() const { return m_arbiter.phase(); }
++  void advance_empty(unsigned steps) { m_arbiter.advance_empty(steps); }
+ 
+   void step() {
+     dispatch_ready_cu();
+@@ -874,6 +880,15 @@
+ 
+     // modifiers
+     std::list<op_t> allocate_reads();
++    bool idle() const {
++      for (unsigned b=0; b<m_num_banks; ++b)
++        if (!m_queue[b].empty() || !m_allocated_bank[b].is_free()) return false;
++      return true;
++    }
++    unsigned phase() const { return m_last_cu; }
++    void advance_empty(unsigned steps) {
++      m_last_cu = (m_last_cu + steps) % m_num_collectors;
++    }
+ 
+     void add_read_requests(collector_unit_t *cu) {
+       const op_t *src = cu->get_operands();
+@@ -1123,6 +1138,7 @@
+  public:
+   simd_function_unit(const shader_core_config *config);
+   ~simd_function_unit() { delete m_dispatch_reg; }
++  virtual bool idle_for_wait() const { return false; }
+ 
+   // modifiers
+   virtual void issue(register_set &source_reg);
+@@ -1161,6 +1177,9 @@
+   virtual void cycle();
+   virtual void issue(register_set &source_reg);
+   virtual unsigned get_active_lanes_in_pipeline();
++  bool idle_for_wait() const override {
++    return m_dispatch_reg->empty() && !active_insts_in_pipeline && occupied.none();
++  }
+ 
+   virtual void active_lanes_in_pipeline() = 0;
+   /*
+@@ -1346,6 +1365,14 @@
+ class ldst_unit : public pipelined_simd_unit {
+  public:
+   bool no_local_work() const;
++  void advance_idle_cache_clocks() {
++    for (unsigned sub=0; sub<clock_multiplier(); ++sub) {
++      m_L1T->cycle();
++      m_L1C->cycle();
++      if (m_L1D) m_L1D->cycle();
++    }
++  }
++  unsigned writeback_phase() const { return m_writeback_arb; }
+   ldst_unit(mem_fetch_interface *icnt,
+             shader_core_mem_fetch_allocator *mf_allocator,
+             shader_core_ctx *core, opndcoll_rfu_t *operand_collector,
+@@ -2061,6 +2088,12 @@
+ class shader_core_ctx : public core_t {
+  public:
+   bool waiting_on_memory();
++ private:
++  bool stable_scoreboard_wait();
++  void record_wait_state() const;
++  bool wait_valid = false;
++  unsigned wait_idle_schedulers = 0, wait_raw_schedulers = 0;
++ public:
+   // creator:
+   shader_core_ctx(class gpgpu_sim *gpu, class simt_core_cluster *cluster,
+                   unsigned shader_id, unsigned tpc_id,
+diff --git a/src/gpgpu-sim/sm_wait_probe.h b/src/gpgpu-sim/sm_wait_probe.h
+new file mode 100644
+--- /dev/null
++++ b/src/gpgpu-sim/sm_wait_probe.h
+@@ -0,0 +1,61 @@
++#pragma once
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++struct SmWaitProfile {
++  using Clock = std::chrono::steady_clock;
++  bool fast = std::getenv("HBF_SM_WAIT_REUSE") && !std::strcmp(std::getenv("HBF_SM_WAIT_REUSE"),"1");
++  bool verify = std::getenv("HBF_SM_WAIT_VERIFY") && !std::strcmp(std::getenv("HBF_SM_WAIT_VERIFY"),"1");
++  unsigned long long skipped = 0, armed = 0, wakes = 0;
++  enum Part { whole, writeback, execute, operands, scheduler, front_end, occupancy,
++              scoreboard, rf_arbiter, load_store, warp_order, parts };
++  bool enabled = std::getenv("HBF_SM_DETAIL") != nullptr;
++  bool blank = enabled && std::strcmp(std::getenv("HBF_SM_DETAIL"), "blank") == 0;
++  int select = -1;
++  unsigned long long duration = 0, calls = 0, total = 0;
++  unsigned long long count[parts] = {}, measured[parts] = {}, ticks[parts] = {}, windows[parts] = {};
++  void begin(unsigned long long cycle, bool eligible) {
++    select = enabled && eligible ? int(cycle % parts) : -1;
++    duration = calls = total = 0;
++  }
++  void finish(bool confirmed) {
++    if (select >= 0 && confirmed) {
++      ++windows[select]; measured[select] += duration;
++      count[select] += calls; ticks[select] += total;
++    }
++    select = -1;
++  }
++  void report() {
++    if (fast) std::fprintf(stderr,"SM_WAIT skipped=%llu armed=%llu wakes=%llu\n",skipped,armed,wakes);
++    if (enabled) for (unsigned i=0; i<parts; ++i)
++      std::fprintf(stderr, "SM_DETAIL bucket=%u cycles=%llu calls=%llu part_ns=%llu cluster_ns=%llu\n",
++                   i, windows[i], count[i], measured[i], ticks[i]);
++  }
++};
++extern SmWaitProfile sm_detail;
++struct SmStageTimer {
++  using Clock = SmWaitProfile::Clock;
++  bool active;
++  Clock::time_point start;
++  explicit SmStageTimer(SmWaitProfile::Part p) : active(sm_detail.select == p) {
++    if (active) {
++      start = Clock::now();
++      if (sm_detail.blank) { end(); active=false; }
++    }
++  }
++  void end() {
++    sm_detail.duration += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
++    ++sm_detail.calls;
++  }
++  ~SmStageTimer() { if (active) end(); }
++};
++struct SmClusterTimer {
++  using Clock = SmWaitProfile::Clock;
++  bool active;
++  Clock::time_point start;
++  SmClusterTimer() : active(sm_detail.select >= 0) { if (active) start=Clock::now(); }
++  ~SmClusterTimer() {
++    if (active) sm_detail.total = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
++  }
++};
