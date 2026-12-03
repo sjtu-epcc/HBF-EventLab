@@ -109,6 +109,7 @@ private:
         // Keep handoff order in each pump phase, as in the active directory.
         std::map<std::uint64_t,Transaction*> ingress_ready, read_candidates, reads_to_check;
         std::map<std::uint64_t,Transaction*> responses_ready;
+        std::optional<std::pair<std::size_t,std::size_t>> egress_blocked_at;
         // The built-in FIFO chooses the earliest accepted response that has
         // acquired Egress space. A smaller key can become ready later.
         using EgressKey=std::pair<std::uint64_t,std::uint64_t>;

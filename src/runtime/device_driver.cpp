@@ -94,6 +94,9 @@ std::vector<WaitObservation> DeviceDriver::channel_send_blockers(ChannelId ch) c
     // RX payload fit depends on the chosen transaction; do not turn a blocked
     // large write into a channel-wide barrier for reads or smaller writes.
     if(channel.request_busy)return {link};
+    // A full entry budget stops every command, including reads without payload.
+    if(!channel.rx.fits(0))
+        return {signals_.observe(WaitKey::channel_key(WaitReason::IngressSpace,ch))};
     return {};
 }
 HandoffResult DeviceDriver::try_submit(const LocalTransaction& input,Receiver receiver,AcceptanceObserver acceptance) {
@@ -152,6 +155,7 @@ void DeviceDriver::mark_response_ready(ChannelId ch,CommandId cmd) {
     t.response_ready=true;
     auto& channel=*channels_[ch];
     channel.responses_ready.emplace(t.id.value,&t);
+    channel.egress_blocked_at.reset();
     // A sleeping candidate may complete independently via the read path.
     if(t.read && !t.cache_pending)channel.reads_to_check.emplace(t.id.value,&t);
 }
@@ -477,12 +481,19 @@ void DeviceDriver::execute_media(ChannelId ch) {
 void DeviceDriver::queue_responses(ChannelId ch) {
     RuntimeScope timing(signals_.runtime_profile(),RuntimeRegion::DeviceResponseQueue);
     auto& channel=*channels_[ch];
+    if(channel.responses_ready.empty()) return;
+    const auto& budget=egress_.budget(ch);
+    const auto used=[&budget]{return std::make_pair(budget.entries(),budget.bytes());};
+    if(channel.egress_blocked_at==used()) return;
+    channel.egress_blocked_at.reset();
+    bool waiting_only_for_space=true;
     for(auto it=channel.responses_ready.begin();it!=channel.responses_ready.end();) {
         auto current=it++;
         auto& t=*current->second; const auto& cmd=t.input.command;
-        if(t.stage!=Stage::Accepted || t.cache_pending) continue;
+        if(t.stage!=Stage::Accepted || t.cache_pending) {waiting_only_for_space=false;continue;}
         if(cmd.op==Op::Read) {
-            const auto response=reads_.response(ch,cmd.id); if(!response) continue;
+            const auto response=reads_.response(ch,cmd.id);
+            if(!response) {waiting_only_for_space=false;continue;}
             if(response->data) {
                 auto slot=reads_.result_in(ch,cmd.id,egress_);
                 if(!slot) {
@@ -495,7 +506,7 @@ void DeviceDriver::queue_responses(ChannelId ch) {
                 t.egress=egress_.reserve_metadata(ch); if(!t.egress) continue;
             }
         } else {
-            if(!writes_.response(ch,cmd.id)) continue;
+            if(!writes_.response(ch,cmd.id)) {waiting_only_for_space=false;continue;}
             t.egress=egress_.reserve_metadata(ch); if(!t.egress) continue;
         }
         if(t.wait) {signals_.cancel(*t.wait);t.wait.reset();}
@@ -507,6 +518,10 @@ void DeviceDriver::queue_responses(ChannelId ch) {
             channel.egress_custom.emplace(t.id.value,&t);
         emit("egress-ready",ch,t.id.value);
     }
+    // Responses that own an Egress slot already have been moved above, even
+    // when the buffer was full. The remaining reservations need a budget change.
+    if(waiting_only_for_space && !channel.responses_ready.empty())
+        channel.egress_blocked_at=used();
 }
 void DeviceDriver::start_response(ChannelId ch) {
     RuntimeScope timing(signals_.runtime_profile(),RuntimeRegion::DeviceResponseLink);

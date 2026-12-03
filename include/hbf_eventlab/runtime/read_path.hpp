@@ -60,7 +60,13 @@ private:
     std::function<void(ChannelId,CommandId)> response_ready_;
     friend struct ReadPathTestAccess;
     struct Result { ReadStatus status; ReadRestrictionReason restriction=ReadRestrictionReason::None; };
-    struct Observation { bool terminal=false; Result result{ReadStatus::Success}; std::optional<DataToken> data; };
+    struct Observation {
+        bool terminal=false;
+        Result result{ReadStatus::Success};
+        std::optional<DataToken> data;
+        std::optional<PhysicalNandAddress> target={};
+        std::optional<LogicalBlockKey> erase_pending={};
+    };
     struct Parent {
         HostCommand command;
         CandidateId identity;
@@ -81,13 +87,13 @@ private:
     Observation observe(const HostCommand&) const;
     Parent& accept_parent(const HostCommand&);
     bool valid(ReadCandidate) const;
-    ReadProbe probe_nonterminal(const Parent&,bool require_result_space) const;
+    ReadProbe probe_nonterminal(const Parent&,const Observation&,bool require_result_space) const;
     ReadProbe probe_for_cache(ReadCandidate);
     ReadSubmission immediate(const HostCommand&,Observation);
     void complete(Parent&,Result,std::optional<ReadResultLease>);
     void arm(ReadCandidate);
     enum class TerminalResolution { Nonterminal, BlockedOnResult, Completed };
-    TerminalResolution resolve_terminal_state(ReadCandidate,Parent&);
+    TerminalResolution resolve_terminal_state(ReadCandidate,Parent&,const Observation&);
     WaitKey result_space(ChannelId) const;
     void release_result(std::optional<ReadResultLease>&,ChannelId);
     const StaticDeviceDescription& description_;

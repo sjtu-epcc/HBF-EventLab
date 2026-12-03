@@ -506,7 +506,19 @@ void preflight_rx_fit() {
     check(f.device.try_submit(f.tx(Op::Write),[](const auto&){}).disposition==HandoffDisposition::NotTaken,"write cannot fit RX");
     check(f.device.channel_send_blockers(0).empty(),"size-specific RX rejection is not a uniform blocker");
     check(f.device.try_submit(f.tx(Op::Read),[](const auto&){}).disposition==HandoffDisposition::Taken,"read can bypass payload-blocked write");
-    f.events.run();check(f.device.activity().drained(),"RX bypass drains");
+    auto blockers=f.device.channel_send_blockers(0);
+    while(!blockers.empty()&&blockers.front().key.reason==WaitReason::RequestLink) {
+        check(f.events.run_next(),"second serialization finishes");
+        blockers=f.device.channel_send_blockers(0);
+    }
+    check(blockers.size()==1&&blockers[0].key.reason==WaitReason::IngressSpace,"full RX entries block all commands");
+    check(f.device.try_submit(f.tx(Op::Read),[](const auto&){}).disposition==HandoffDisposition::NotTaken,"RX remains authoritative");
+    bool woke=false;
+    f.device.notifications().subscribe(blockers,[&]{
+        woke=true;
+        check(f.device.channel_send_blockers(0).empty(),"entry release allows a new request");
+    });
+    f.events.run();check(woke&&f.device.activity().drained(),"RX bypass drains");
 }
 
 
