@@ -39,6 +39,10 @@ if [[ ${HBF_BUILD_DEPBAR_FAST:-0} == 1 ]] &&
    ! git -C "$gpu" apply --reverse --check "$copy_patch" 2>/dev/null; then
     git -C "$gpu" apply "$copy_patch"
 fi
+# Empty-queue fast path for the operand-collector arbiter.
+if ! git -C "$gpu" apply --reverse --check "$here/arbiter_fastpath.patch" 2>/dev/null; then
+    git -C "$gpu" apply "$here/arbiter_fastpath.patch"
+fi
 cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DBUILD_SHARED_LIBS=OFF -DHBF_EVENTLAB_SIMULATED_GPU=ON
 cmake --build "$build" --target hbf_eventlab_simulated_gpu --parallel "${JOBS:-2}"
