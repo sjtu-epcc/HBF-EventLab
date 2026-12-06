@@ -54,6 +54,7 @@ WriteSubmission WritePath::reject(const HostCommand& cmd, std::optional<LogicalB
     // unfinished DLU member; this helper must never become a fault-fanout shortcut.
     accept_parent(cmd, k, {});
     parents_.at({cmd.address.channel, cmd.id}).response = WriteResponse{cmd.address.channel, cmd.id, status, info};
+    if(response_ready_)response_ready_(cmd.address.channel,cmd.id);
     admission_.notifications().notify(WaitKey::channel_key(WaitReason::ResponseReady,cmd.address.channel));
     return {SubmitResult::Accepted, WriteDisposition::Error, status};
 }
@@ -252,6 +253,7 @@ void WritePath::complete(DluCompletion completion) {
         auto& parent = parents_.at({completion.key.channel, id});
         if (parent.response) throw std::logic_error("command completed twice");
         parent.response = WriteResponse{completion.key.channel, id, completion.status, completion.additional_info};
+        if(response_ready_)response_ready_(completion.key.channel,id);
     }
     bindings_.erase(completion.key); // Parents keep leases until responses are delivered.
     admission_.notifications().notify(WaitKey::dlu(completion.key));

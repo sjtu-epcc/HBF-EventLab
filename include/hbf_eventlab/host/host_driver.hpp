@@ -129,6 +129,8 @@ private:
     };
     struct Channel {
         std::set<SendUnitId> queue;
+        SendUnitId last_enqueued{};
+        bool enqueue_order_matches_id=true;
         std::map<PageKey,std::size_t> open;
         std::optional<WaitId> wait;
         std::optional<EventId> pump;
@@ -186,6 +188,7 @@ private:
     std::size_t unfinished_globals_=0,failed_globals_=0;
     std::map<LogicalWorkId,Work> work_;
     std::map<SendUnitId,Unit> units_;
+    std::set<SendUnitId> reclaimable_units_; // terminal units, ordered as in units_
     // Derived directories; Units remain the source of truth. Include future
     // releases and preserve Unit-ID predecessor order, not FCFS enqueue order.
     std::map<std::pair<ChannelId,ReadGroup>,std::set<SendUnitId>> queued_group_reads_;

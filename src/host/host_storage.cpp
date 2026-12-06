@@ -47,12 +47,11 @@ void HostDriver::reclaim() {
     const auto before=work_.size();
     std::set<SendUnitId> retired;
     std::set<ContentKey> touched_versions;
-    for(auto it=units_.begin();it!=units_.end();) {
+    bool retired_before_enqueue=false;
+    for(auto it=reclaimable_units_.begin();it!=reclaimable_units_.end();) {
         if(profile_)profile_->add(RuntimeCounter::ReclaimUnitVisits);
-        const auto& u=it->second;
-        // Later checks can only reject reclamation; queued/in-flight units
-        // cannot become safe here. Keep the same callback reclamation boundary.
-        if(u.stage!=UnitStage::Done && u.stage!=UnitStage::Cancelled) {++it;continue;}
+        const auto unit=units_.find(*it);
+        const auto& u=unit->second;
         bool safe=true;
         if(u.content) {
             const auto& v=versions_.at(*u.content);
@@ -75,7 +74,9 @@ void HostDriver::reclaim() {
         // invalidate that directory. Record the owner only after safety checks.
         if(u.content && !u.replay)touched_versions.insert(*u.content);
         unindex_unit(u);
-        retired.insert(u.id);it=units_.erase(it);
+        retired_before_enqueue|=!u.enqueue_sequence;
+        retired.insert(u.id);
+        units_.erase(unit);it=reclaimable_units_.erase(it);
         if(profile_)profile_->add(RuntimeCounter::ReclaimedUnits);
     }
     // Remove all indices before later events can dereference retired IDs.
@@ -83,12 +84,13 @@ void HostDriver::reclaim() {
         auto& ids=versions_.at(key).normal;
         ids.erase(std::remove_if(ids.begin(),ids.end(),[&](auto id){return retired.count(id);}),ids.end());
     }
-    for(auto it=initial_enqueues_.begin();it!=initial_enqueues_.end();) {
+    for(auto it=initial_enqueues_.begin();retired_before_enqueue && it!=initial_enqueues_.end();) {
         auto& ids=it->second;
         ids.erase(std::remove_if(ids.begin(),ids.end(),[&](const auto& x){return retired.count(x.second);}),ids.end());
         if(ids.empty())it=initial_enqueues_.erase(it);else ++it;
     }
     // Consume only affected Globals at the same stable reclamation boundary.
+    const bool globals_reclaimed=!reclaimable_globals_.empty();
     for(auto id:reclaimable_globals_) {
         if(global_fragment_refs_.at(id)!=0 || results_.at(id).state==LogicalResult::Pending)
             throw std::logic_error("Global reclaimed while still referenced/pending");
@@ -96,7 +98,7 @@ void HostDriver::reclaim() {
         if(profile_)profile_->add(RuntimeCounter::ReclaimedRequests);
     }
     reclaimable_globals_.clear();
-    for(auto it=release_globals_.begin();it!=release_globals_.end();) {
+    for(auto it=release_globals_.begin();globals_reclaimed && it!=release_globals_.end();) {
         auto& ids=it->second;
         ids.erase(std::remove_if(ids.begin(),ids.end(),[&](auto id){return !requests_.count(id);}),ids.end());
         if(ids.empty()) {

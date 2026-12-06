@@ -73,6 +73,8 @@ public:
     std::size_t waiting_erases() const { return erase_candidates_.size(); }
     std::size_t parent_count() const { return parents_.size(); }
 private:
+    friend class DeviceDriver;
+    std::function<void(ChannelId,CommandId)> response_ready_;
     friend class ReadPath; // Constructor verifies one shared runtime, never copies its state.
     struct Block {
         explicit Block(std::uint32_t pages) : order(pages) {}

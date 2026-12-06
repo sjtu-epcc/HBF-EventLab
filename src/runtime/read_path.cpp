@@ -70,6 +70,7 @@ ReadSubmission ReadPath::immediate(const HostCommand& cmd,Observation observatio
     }
     auto& p=accept_parent(cmd);
     p.response=observation.result; p.result=std::move(data);
+    if(response_ready_)response_ready_(cmd.address.channel,cmd.id);
     admission_.notifications().notify(WaitKey::channel_key(WaitReason::ResponseReady,cmd.address.channel));
     return {SubmitResult::Accepted,observation.data?ReadDisposition::Forwarded:ReadDisposition::Error,
         observation.result.status,{},{}};
@@ -108,13 +109,17 @@ ReadProbe ReadPath::probe(ReadCandidate c, bool require_result_space) const {
     if (!valid(c)) return {ProbeState::Stale,{},{}};
     const auto& p=parents_.at({c.channel,c.command});
     if (observe(p.command).terminal) return {ProbeState::Terminal,{},{}};
-    if (!admission_.read_order().head({c.channel,c.command}))
-        return {ProbeState::Blocked,{WaitKey::order(c.channel,*p.command.read_group)},{}};
+    return probe_nonterminal(p,require_result_space);
+}
+ReadProbe ReadPath::probe_nonterminal(const Parent& p,bool require_result_space) const {
+    const auto ch=p.command.address.channel;
+    if (!admission_.read_order().head({ch,p.command.id}))
+        return {ProbeState::Blocked,{WaitKey::order(ch,*p.command.read_group)},{}};
     const auto logical=layout_.logical_view(p.command.address);
     if (writes_.read_view(logical.block).preparation==BlockPreparation::ErasePending)
         return {ProbeState::Blocked,{WaitKey::block_key(WaitReason::BlockProgress,logical.block)},{}};
-    if (require_result_space && !results_.can_reserve(c.channel))
-        return {ProbeState::Blocked,{result_space(c.channel)},{}};
+    if (require_result_space && !results_.can_reserve(ch))
+        return {ProbeState::Blocked,{result_space(ch)},{}};
     return {ProbeState::Ready,{},capacity_.inspect(p.command.address)};
 }
 void ReadPath::complete(Parent& p,Result result,std::optional<ReadResultLease> data) {
@@ -123,30 +128,40 @@ void ReadPath::complete(Parent& p,Result result,std::optional<ReadResultLease> d
     p.response=result; p.result=std::move(data);
     if (!p.issued) --waiting_;
     if (p.guard) { capacity_.release_read(*p.guard); p.guard.reset(); }
+    if(response_ready_)response_ready_(p.command.address.channel,p.command.id);
     admission_.notifications().notify(WaitKey::channel_key(WaitReason::ResponseReady,p.command.address.channel));
 }
 bool ReadPath::resolve_terminal(ReadCandidate c) {
-    const auto state=resolve_terminal_state(c);
-    if(valid(c)) {
-        auto& p=parents_.at({c.channel,c.command});
+    const auto it=parents_.find({c.channel,c.command});
+    if(it==parents_.end() || it->second.identity!=c.identity || it->second.issued || it->second.response)
+        return false;
+    return resolve_terminal_state(c,it->second)==TerminalResolution::Completed;
+}
+ReadProbe ReadPath::probe_for_cache(ReadCandidate c) {
+    const auto it=parents_.find({c.channel,c.command});
+    if(it==parents_.end() || it->second.identity!=c.identity || it->second.issued || it->second.response)
+        return {ProbeState::Stale,{},{}};
+    const auto state=resolve_terminal_state(c,it->second);
+    if(state==TerminalResolution::Completed)return {ProbeState::Stale,{},{}};
+    if(state==TerminalResolution::BlockedOnResult)return {ProbeState::Terminal,{},{}};
+    return probe_nonterminal(it->second,false);
+}
+ReadPath::TerminalResolution ReadPath::resolve_terminal_state(ReadCandidate c,Parent& p) {
+    const auto finish_check=[&](TerminalResolution state) {
         const bool needs_space=state==TerminalResolution::BlockedOnResult;
         // Also arm when called directly by the driver: a failed reserve must
         // never rely on a later unrelated event to retry.
         if(p.waiting_result_space!=needs_space || !p.wait) {
             p.waiting_result_space=needs_space;arm(c);
         }
-    }
-    return state==TerminalResolution::Completed;
-}
-ReadPath::TerminalResolution ReadPath::resolve_terminal_state(ReadCandidate c) {
-    if (!valid(c)) return TerminalResolution::Stale;
-    auto& p=parents_.at({c.channel,c.command});
-    const auto o=observe(p.command); if (!o.terminal) return TerminalResolution::Nonterminal;
+        return state;
+    };
+    const auto o=observe(p.command); if (!o.terminal) return finish_check(TerminalResolution::Nonterminal);
     std::optional<ReadResultLease> data;
     if (o.data) {
         const auto slot=results_.reserve(c.channel); if (!slot) {
             if(auto* profile=admission_.notifications().runtime_profile())profile->add(RuntimeCounter::ReadResultBlocked);
-            return TerminalResolution::BlockedOnResult;
+            return finish_check(TerminalResolution::BlockedOnResult);
         }
         data.emplace(results_,*slot); data->store(*o.data);
     }

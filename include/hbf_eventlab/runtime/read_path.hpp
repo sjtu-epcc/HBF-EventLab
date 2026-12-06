@@ -56,6 +56,8 @@ public:
     std::size_t active_reads() const { return reads_.size(); }
     std::size_t parent_count() const { return parents_.size(); }
 private:
+    friend class DeviceDriver;
+    std::function<void(ChannelId,CommandId)> response_ready_;
     friend struct ReadPathTestAccess;
     struct Result { ReadStatus status; ReadRestrictionReason restriction=ReadRestrictionReason::None; };
     struct Observation { bool terminal=false; Result result{ReadStatus::Success}; std::optional<DataToken> data; };
@@ -79,11 +81,13 @@ private:
     Observation observe(const HostCommand&) const;
     Parent& accept_parent(const HostCommand&);
     bool valid(ReadCandidate) const;
+    ReadProbe probe_nonterminal(const Parent&,bool require_result_space) const;
+    ReadProbe probe_for_cache(ReadCandidate);
     ReadSubmission immediate(const HostCommand&,Observation);
     void complete(Parent&,Result,std::optional<ReadResultLease>);
     void arm(ReadCandidate);
-    enum class TerminalResolution { Stale, Nonterminal, BlockedOnResult, Completed };
-    TerminalResolution resolve_terminal_state(ReadCandidate);
+    enum class TerminalResolution { Nonterminal, BlockedOnResult, Completed };
+    TerminalResolution resolve_terminal_state(ReadCandidate,Parent&);
     WaitKey result_space(ChannelId) const;
     void release_result(std::optional<ReadResultLease>&,ChannelId);
     const StaticDeviceDescription& description_;
