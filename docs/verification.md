@@ -109,6 +109,19 @@ rg -n "void event_rounds" tests
 
 ## 3. 复现构建与测试
 
+### 原生读路径性能对照
+
+使用两份相同工具链编译的 Release 构建。两份构建均需要包含 `hbf_eventlab_cli` 和 `hbf_eventlab_read_wakeup_bench`。
+
+```sh
+python3 experiments/read_scheduling/benchmark_runtime.py \
+  --baseline ../upstream/build-release \
+  --candidate build-release \
+  --out read-runtime-comparison
+```
+
+脚本运行增量 Host 完成后提交下一笔读的负载，以及 16 Channel、每 Channel 四个 Bank 上的四笔重叠读。有限输入用 `accepted` 和 `ready_round` 分别配对，并独立测量可选 FIFO 合批。先核对统计事件流和模拟完成时刻，再关闭事件流输出，交替运行并记录程序墙钟中位数。原始样本和模拟器执行事件数保存在输出目录。这些结果用于比较模拟程序的执行开销。
+
 在新的源码checkout根目录使用独立构建目录（不要复用另一个生成器的缓存）：
 
 ```powershell
