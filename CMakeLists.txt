@@ -21,6 +21,7 @@ add_library(hbf_eventlab
     src/host/write_retry.cpp
     src/runtime/simulation_runner.cpp
     src/runtime/simulation_session.cpp
+    src/runtime/read_wave.cpp
     src/architecture/execution_configuration.cpp
     src/runtime/bank_cache.cpp
     src/runtime/device_driver.cpp
@@ -72,7 +73,13 @@ add_executable(hbf_eventlab_session_demo examples/online_session.cpp)
 target_link_libraries(hbf_eventlab_session_demo PRIVATE HBFEventLab::core)
 add_executable(hbf_eventlab_bounded_demo examples/bounded_input.cpp)
 target_link_libraries(hbf_eventlab_bounded_demo PRIVATE HBFEventLab::core)
+add_executable(hbf_eventlab_read_wave_bench examples/read_wave_bench.cpp)
+target_link_libraries(hbf_eventlab_read_wave_bench PRIVATE HBFEventLab::core)
 include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME native_read_wave COMMAND hbf_eventlab_read_wave_bench 2)
+    add_test(NAME native_read_wave_single_bank COMMAND hbf_eventlab_read_wave_bench 2 single-bank)
+endif()
 include(cmake/ExperimentPython.cmake)
 option(HBF_EVENTLAB_QWEN_EXPERIMENT "Build the optional external CUDA Qwen executor and online adapter" OFF)
 if(HBF_EVENTLAB_QWEN_EXPERIMENT)

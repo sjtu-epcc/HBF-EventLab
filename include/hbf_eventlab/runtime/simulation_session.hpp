@@ -13,6 +13,10 @@ struct SessionReport {
     InputCapacity input_capacity;
     bool feedback_yield=false; // Paused after an explicit callback handoff
 };
+struct ReadWaveReport {
+    std::vector<GlobalCompletion> reads;
+    std::uint64_t fragments=0,response_segments=0;
+};
 
 // One logical external producer, all calls on the same simulation thread.
 // Owns the existing Host/Device, not an alternative streaming Host. No wall-time
@@ -30,6 +34,11 @@ public:
     void submit(const GlobalRequest& r) { submit(std::vector<GlobalRequest>{r}); }
     InputAdmission try_submit(const std::vector<GlobalRequest>&);
     InputAdmission try_submit(const GlobalRequest& r) { return try_submit(std::vector<GlobalRequest>{r}); }
+    // Explicitly advance a closed, concurrent batch of reads from the current
+    // open, idle Tick. The caller holds all independent I/O until this returns.
+    // No reentrant callbacks or per-command observation. Unsupported input
+    // returns nullopt without mutation and may be submitted normally.
+    std::optional<ReadWaveReport> try_run_read_wave(const std::vector<GlobalRequest>&);
     // Only within this session's completion/capacity callback or resumed causal
     // continuation, including after close.
     // It already runs as an event; Host release/pump obey same-tick causality.

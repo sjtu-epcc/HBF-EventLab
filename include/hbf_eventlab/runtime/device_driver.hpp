@@ -81,6 +81,7 @@ public:
     void cancel_quiesce(ChannelId,std::uint64_t,std::uint64_t);
     RemapResult commit_swap(ChannelId,std::uint64_t,std::uint64_t);
 private:
+    friend class SimulationSession;
     enum class Stage { Link, Ingress, Accepted, Egress, ResponseLink, Feedback };
     struct Transaction {
         TransferAttemptId id;

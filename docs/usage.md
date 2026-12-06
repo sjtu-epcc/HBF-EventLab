@@ -471,6 +471,23 @@ auto done = session.run_to_completion();
 | `set_run_limits(limits)` | 显式更改绝对安全上限，保留已执行事件数及当前 Tick 的计数／轮次；普通暂停继续不重置预算。时间上限不能退到当前时钟之前。当前上限由 `run_limits()` 查询，`configuration()` 保留初始配置快照。 |
 | `next_event_time()` | 下一个内部事件时间；只供外部协调，不代表不存在更早的外部输入。 |
 
+### Session 的可选并发读快路径
+
+`try_run_read_wave(reads)` 在已启动、空闲且仍接受当前 Tick 输入的 Session 中，尝试以一组同时到达的 Global READ 为单位计算时序。调用方保证从提交这批读到最后一笔返回期间没有其他外部 I/O。若成功，时钟推进到整组排空，结果保留每笔读的完成 Tick，下一笔普通请求可继续使用 Session 的依赖结果与页缓存。
+
+首版覆盖 16 Channel、64 B 交织、UCIe Grade 2、默认读窗口和介质读时序、Host FCFS、NAND FCFS 与 `accepted` Sense 排序、返回 FIFO。每组 2–32 笔，每笔至多 64 KiB，要求明确的 `expected_content`。读组尚有独立外部 I/O、活跃事务、回调或详细统计观察器时，使用普通路径。命令信用、缓存替换或时序无法确认时返回 `std::nullopt`，调用方可继续普通提交。
+
+```cpp
+if (auto wave = session.try_run_read_wave(reads)) {
+    for (const auto& completion : wave->reads)
+        consume(completion);
+} else {
+    session.submit(reads);
+}
+```
+
+快路径不展开逐命令事件。它保留逻辑读完成记录和实际缓存状态，`ReadWaveReport` 另含覆盖的片段量及返回段数。需要逐命令统计、途中插入或中途暂停时，使用普通 `submit` 和推进接口。原有 Session 提交方法和有限输入 CLI 仍采用其现有路径。见 [原生对照示例](../examples/read_wave_bench.cpp)。
+
 完成处理器须在首次提交、推进或关闭之前挂接。所有调用在同一模拟线程串行进行；会话不创建线程，不要求GPU采用特定线程模型。多个外部来源应由适配器提供一致次序和安全时间边界。完成回调可以查询结果、调用 `submit_feedback()`，不能重入推进函数、关闭来源或修改限额。要长期保留 `GlobalCompletion` 时由调用方复制结果。
 
 `SessionReport` 中的 `run` 含状态、逻辑成功标志、时钟、累计执行数和 Host/Device 活动摘要；另有 `input_closed`、`input_floor`、`accepts_at_floor`、`next_event`、`input_capacity`和`feedback_yield`。外部输入必须满足 `at>input_floor`，或在 `accepts_at_floor=true` 时取等号。正常到达 T 时通常边界为 `(T, true)`；安全限额可能停在一个已经开始的 Tick，这时边界为 `(T, false)`，外部不得插入该 Tick。再次使用已经进入的 Tick 作为排他暂停终点也会被拒绝。
