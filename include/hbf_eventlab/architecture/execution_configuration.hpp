@@ -44,6 +44,7 @@ struct ExecutionConfiguration {
     std::string nand_scheduler="fcfs";
     std::string ucie_scheduler="fifo";
     SenseOrder sense_order=SenseOrder::Accepted;
+    bool batch_fifo_responses=false;
     void validate(const StaticDeviceDescription&) const;
 };
 } // namespace hbf_eventlab

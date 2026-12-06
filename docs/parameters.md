@@ -147,6 +147,7 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 | `execution.nand_scheduler.sense_order` | `accepted` | 同 Bank 的 sense 排序模型。`accepted` 依据 Base Die 正式接受序。实验值 `ready_round` 将同一释放批次中已通过读依赖检查的 miss 归为同一轮；当时受阻的读在首次通过检查的调度轮次加入。等待 Bank 或缓存填充槽时保留轮次。NAND 策略可从本 Bank 最早一轮中任选合法候选，后轮 miss 等待，独立缓存命中仍可直接服务。 |
 | `execution.nand_scheduler.policy` | `fcfs` | `fcfs`：合法候选按现有序号优先；`read_priority`：合法读优先，再按序号／ID，program与erase之间仍为FCFS。非抢占，不绕过窗口／顺序／资源限制；持续读可能使写饥饿。 |
 | `execution.ucie_scheduler.policy` | `fifo` | 当前配置入口只提供返回方向 FIFO 仲裁。 |
+| `execution.ucie_scheduler.batch_responses` | `false` | 可选的模拟器事件优化。仅在内置 FIFO 能确定一段已就绪的数据响应顺序，且返回传播时间大于零并短于单片段序列化时间时，合并中间的发送边界事件。保留每个响应独立的交付时刻和容量释放。启用详细 `output.trace` 时逐条发送。开启后事件计数和事件数限额仍按实际执行的事件计算。 |
 
 窗口阈值高于 MOCS 不会被当作非法配置：timer／Batch 仍能推进。条目预算、payload 预算和链路服务字节分别计费，不能当作同一个硬件内存数值。
 

@@ -24,6 +24,9 @@ struct DeviceStatistics {
                   senses=0, cache_hits=0, programs=0, erases=0, window_batches=0,
                   cache_blocked=0, ingress_attempts=0;
 };
+struct FifoBatchStatistics {
+    std::uint64_t batches=0, responses=0, saved_boundaries=0;
+};
 struct DeviceTrace {
     const char* action;
     Tick at;
@@ -67,6 +70,7 @@ public:
     std::uint64_t capacity_hole_limit(ChannelId ch) const { return capacity_.hole_limit(ch); }
     DeviceActivity activity() const;
     const DeviceStatistics& statistics() const { return stats_; }
+    const FifoBatchStatistics& fifo_batch_statistics() const { return fifo_batch_stats_; }
     // Attach before the first transfer. No sink means no measurement history.
     void set_statistics_sink(IStatisticsSink&);
     // Fault input and optional streaming diagnostics; no unbounded history in Device.
@@ -114,6 +118,7 @@ private:
         // acquired Egress space. A smaller key can become ready later.
         using EgressKey=std::pair<std::uint64_t,std::uint64_t>;
         std::priority_queue<EgressKey,std::vector<EgressKey>,std::greater<EgressKey>> egress_fifo;
+        std::set<std::uint64_t> not_in_egress;
         std::map<std::uint64_t,Transaction*> egress_custom;
         std::map<DluKey,std::uint64_t> programs;
         std::map<CandidateId,std::uint64_t> erases;
@@ -133,6 +138,7 @@ private:
     void execute_media(ChannelId);
     void queue_responses(ChannelId);
     void start_response(ChannelId);
+    bool start_fifo_batch(ChannelId);
     void deliver(std::uint64_t);
     void notify_cache(BankKey);
     void notify_bank(BankKey);
@@ -167,6 +173,7 @@ private:
     std::uint64_t next_attempt_=0;
     std::uint64_t last_sense_round_=0;
     DeviceStatistics stats_;
+    FifoBatchStatistics fifo_batch_stats_;
     IStatisticsSink* statistics_sink_=nullptr;
     std::function<ProgramOutcome(const ProgramOperation&)> outcome_=[](const auto&){return ProgramOutcome::Success;};
     std::function<void(const DeviceTrace&)> trace_;
