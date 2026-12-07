@@ -50,3 +50,43 @@ For a short replay with Host scheduling diagnostics, also set `HBF_EVENTLAB_ORDE
 `order-wait-begin` records the blocked attempt and one earlier attempt found by the Device check, with both physical page identities. `order-wait-end` closes that subscription on notification or cancellation. Another subscription can begin at the same tick with a different predecessor. Sum durations per blocked attempt when measuring its waiting time. Adding across requests counts overlapping waits separately.
 
 Run the six-read control with `python3 experiments/simulated_gpu/gpt2/host_order_control.py /path/to/hbf_eventlab_cli output-dir`. It uses identical arrivals across policies, validates the device acceptance order and Bank layout, and writes the paired waits and per-case statistics.
+
+### Measuring request-network arbitration
+
+After building the patched simulator and sourcing its release environment, run the two-kernel comparison on a fixed CPU:
+
+```sh
+taskset -c 4 python3 experiments/simulated_gpu/gpt2/benchmark_arbitration.py \
+  "$SIM_BINARY" "$GPU_CONFIG" "$KERNEL_LIST" "$IMAGE_PAGES" "$DEVICE_INI" "$NEW_OUTPUT"
+```
+
+The harness checks the lifecycle trace, read observations, kernel cycles, final drain, and network statistics before timing. Supply `--reference-csv` for a byte comparison against an earlier run. Use `--audit-only` for just the three correctness runs. Each of the three modes then runs six times in balanced order with per-cycle diagnostics disabled. The wrapper and the kernel replay have separate wall timers. Kernel timing starts at the first simulator cycle and ends at the kernel statistics boundary.
+
+`HBF_ICNT_REUSE=0` runs the original arbitration (default). Mode `2` reuses a zero-grant decision when requests are queued and the router inputs and outputs remain unchanged. Mode `1` also reuses empty-input decisions. Both apply to the request iSLIP router with verbose tracing disabled. Successful pushes and pops invalidate the decision. Each clock still advances arbitration phase and utilization counters.
+
+For this single-GPU trace replay, `HBF_GPU_AUDIT=1` counts HBF-only waiting intervals between core edges. The conservative count (`quiet`) requires outstanding bridge work, blocked resident warps, drained execution and memory paths, and no observed issue, retirement, transfer or bridge handoff during the interval. `possible` includes intervals with outstanding HBF work and none of those observed transitions. The difference bounds the unresolved cycles. These counters observe execution and never advance time.
+
+With `HBF_GPU_TIMING=1`, the `REPLAY_PROBE` row reports nanoseconds in the cycle loop (`ns0`), both ICNT routers (`ns1`), SM cluster computation and occupancy accounting (`ns2`), HBF partition polls (`ns3`), and the whole DRAM domain including HBF advancement and the polls (`ns4`). `ns5`, `ns6`, and `ns7` cover L2, memory-partition reply injection, and cluster-side ICNT ejection. Only `ns3` is nested within `ns4`.
+
+### Profiling SMs waiting for memory
+
+Build a dedicated simulator checkout with `HBF_BUILD_SM_WAIT=1` in the environment for the integration build script. Source its release environment, then run the paired study:
+
+```sh
+taskset -c 4 python3 experiments/simulated_gpu/gpt2/study_sm_wait.py \
+  "$SIM_BINARY" "$GPU_CONFIG" "$KERNEL_LIST" "$IMAGE_PAGES" "$DEVICE_INI" "$NEW_OUTPUT"
+```
+
+The study verifies core-cycle records, bridge events, read observations, and instruction statistics; use `--audit-only` to run just this comparison. The profiler rotates the timed function across certified core intervals and measures its stopwatch overhead separately. Percentages use the SM cluster loop within those intervals as their denominator. Register-bank arbitration is inside operand collection, scoreboard checks and warp ordering are inside issue, and the load/store unit is inside execute. Six alternating pairs measure replay duration with these diagnostics off.
+
+For individual runs, `HBF_SM_WAIT_REUSE=1` enables the experimental per-core path. It requires the LRR scheduler, idle execution resources, and register dependencies on all resident warps. Power simulation and detailed upstream debug tracing select the ordinary path. A core clocks its cache ports and arbitration phases on each waiting cycle and resumes the full pipeline before processing incoming feedback. `HBF_SM_WAIT_VERIFY=1` rechecks the certificate on each reused cycle. The default runtime setting leaves the full cycle loop active.
+
+For asynchronous copies, build with `HBF_BUILD_DEPBAR_FAST=1` and run with
+`HBF_BP_FAST=1 HBF_DEPBAR_FAST=1` to enable both SM paths. A core can reuse
+an idle cycle while at least one warp waits at DEPBAR, every other resident
+warp waits for a copy or at a CTA barrier, and its local pipelines, caches
+and response queues have no work to advance. Incoming packets invalidate
+this decision before the next core step. For validation, set
+`HBF_DEPBAR_SHADOW=1` to execute the regular pipeline on each predicted
+copy-wait cycle and check its progress and stall class. The `COPY_WAIT`
+line reports predictions, skipped cycles, mixed-wait cycles, errors and wakes.
