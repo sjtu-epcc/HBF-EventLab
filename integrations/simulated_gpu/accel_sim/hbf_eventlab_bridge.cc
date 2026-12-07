@@ -8,6 +8,7 @@
 #include "hbf_eventlab/gpu/page_interleaver.hpp"
 #include "hbf_eventlab/runtime/device_driver.hpp"
 #include "hbf_eventlab/gpu/configured_backend.hpp"
+#include "hbf_eventlab/gpu/tokensim_latency.hpp"
 #include <filesystem>
 #include <cmath>
 #include <chrono>
@@ -99,6 +100,9 @@ struct hbf_eventlab_bridge_t::implementation {
   long double epoch=0,last_seconds=-1;
   EventQueue events;
   std::unique_ptr<ConfiguredGpuBackend> backend;
+  std::optional<TokenSimLatency> tokensim;
+  std::optional<Tick> tokensim_max_tick;
+  std::set<std::uint64_t> tokensim_image;
   DeviceDriver* device=nullptr;
   HostDriver* host=nullptr;
   std::unique_ptr<GpuPageController> controller;
@@ -161,6 +165,70 @@ struct hbf_eventlab_bridge_t::implementation {
     if(!effective)throw std::runtime_error("failed writing effective configuration");
     write_configuration_summary(std::cerr,resolved);
     std::fprintf(stderr,"EVENTLAB_CONFIG source=%s effective=%s GPU legacy media timing fields ignored\n",path,output.c_str());
+    if(const char *path=std::getenv("HBF_EVENTLAB_TRACE")) {
+      trace.open(path);if(!trace)throw std::invalid_argument("cannot open EventLab lifecycle trace");
+      trace<<"event,id,source,tick_ps,address,bytes,write\n";
+    }
+    if(const char* path=std::getenv("HBF_EVENTLAB_GPU_RETURNS")) {
+      gpu_returns.open(path);
+      if(!gpu_returns)throw std::runtime_error("cannot open EventLab GPU return trace");
+      gpu_returns<<"id,cycle,address\n";
+    }
+    const auto initial=setting("HBF_EVENTLAB_IMAGE_PAGES",0);
+    const auto image_capacity=checked_mul(pages_per_channel,total_channels);
+    if(initial>image_capacity||initial>c->hbf_size/4096)
+      throw std::invalid_argument("invalid initial image page count");
+    std::set<std::uint64_t> initial_pages;
+    for(std::uint64_t page=0;page<initial;++page)initial_pages.insert(page);
+    if(const char *path=std::getenv("HBF_EVENTLAB_IMAGE_PAGE_FILE")) {
+      std::ifstream input(path);
+      if(!input)throw std::invalid_argument("cannot open EventLab image page file");
+      std::string line;
+      while(std::getline(input,line)) {
+        const auto first=line.find_first_not_of(" \t\r");
+        if(first==std::string::npos||line[first]=='#')continue;
+        const auto last=line.find_last_not_of(" \t\r");
+        const auto text=line.substr(first,last-first+1);std::size_t end=0;
+        if(text[0]=='-'||text[0]=='+')throw std::invalid_argument("invalid EventLab image page");
+        const auto base=text.rfind("0x",0)==0||text.rfind("0X",0)==0?16:10;
+        const auto page=std::stoull(text,&end,base);
+        if(end!=text.size())throw std::invalid_argument("invalid EventLab image page");
+        initial_pages.insert(page);
+      }
+    }
+    if(initial_pages.size()>image_capacity||(!initial_pages.empty()&&c->hbf_route_all))
+      throw std::invalid_argument("invalid initial image page count/routing");
+    const auto preload=setting("HBF_EVENTLAB_PRELOAD_IMAGE",1);
+    if(preload>1)throw std::invalid_argument("HBF_EVENTLAB_PRELOAD_IMAGE must be 0 or 1");
+    const auto seed_image=setting("HBF_EVENTLAB_SEED_IMAGE",0);
+    if(seed_image)
+      throw std::invalid_argument("incremental backend requires ordinary Host writes; SEED_IMAGE is unsupported");
+    if (const char* model = std::getenv("HBF_EVENTLAB_MODEL")) {
+      if (std::string_view(model) != "tokensim")
+        throw std::invalid_argument("unknown HBF_EVENTLAB_MODEL");
+      if (!preload || initial_pages.empty() || diag_enabled ||
+          std::getenv("HBF_EVENTLAB_READ_OBSERVATIONS") || std::getenv("HBF_EVENTLAB_ORDER_OBSERVATIONS"))
+        throw std::invalid_argument("TokenSim replay requires an image and supports only GPU lifecycle observations");
+      tokensim.emplace();
+      tokensim->read.fixed_ps = setting("HBF_TOKENSIM_READ_PS", tokensim->read.fixed_ps);
+      const auto sequential = setting("HBF_TOKENSIM_SEQ_READ_BPS", TokenSimLatency::default_seq_bw);
+      const auto random = setting("HBF_TOKENSIM_RANDOM_READ_BPS", 0);
+      if (!sequential) throw std::invalid_argument("TokenSim sequential bandwidth must be positive");
+      tokensim->read.sequential_bytes_per_s = sequential;
+      tokensim->read.random_bytes_per_s = random ? random : 0.8L * sequential;
+      for (const auto page : initial_pages)
+        if (page >= c->hbf_size / 4096)
+          throw std::invalid_argument("TokenSim image page outside HBF aperture");
+      tokensim_image = std::move(initial_pages);
+      image_pages = tokensim_image.size();
+      tokensim_max_tick = resolved.values().run.max_tick;
+      events.set_limits(resolved.values().run.events);
+      std::fprintf(stderr, "EVENTLAB_TOKENSIM read_ps=%llu seq_bps=%.3Lf random_bps=%.3Lf image_pages=%llu\n",
+                   static_cast<unsigned long long>(tokensim->read.fixed_ps),
+                   tokensim->read.sequential_bytes_per_s, tokensim->read.random_bytes_per_s,
+                   static_cast<unsigned long long>(image_pages));
+      return;
+    }
     backend=std::make_unique<ConfiguredGpuBackend>(std::move(resolved),events);
     device=&backend->device;host=&backend->host;
     const auto& hc=backend->configuration.values().host;
@@ -218,46 +286,6 @@ struct hbf_eventlab_bridge_t::implementation {
     }
     host->start_incremental();
     controller->start();next_slot.resize(total_channels);
-    if(const char *path=std::getenv("HBF_EVENTLAB_TRACE")) {
-      trace.open(path);if(!trace)throw std::invalid_argument("cannot open EventLab lifecycle trace");
-      trace<<"event,id,source,tick_ps,address,bytes,write\n";
-    }
-    if(const char* path=std::getenv("HBF_EVENTLAB_GPU_RETURNS")) {
-      gpu_returns.open(path);
-      if(!gpu_returns)throw std::runtime_error("cannot open EventLab GPU return trace");
-      gpu_returns<<"id,cycle,address\n";
-    }
-    // An explicit symbolic initial image is programmed through the normal
-    // Host/Device path, not invented in response to an unwritten-page read.
-    const auto initial=setting("HBF_EVENTLAB_IMAGE_PAGES",0);
-    const auto image_capacity=checked_mul(pages_per_channel,total_channels);
-    if(initial>image_capacity||initial>c->hbf_size/4096)
-      throw std::invalid_argument("invalid initial image page count");
-    std::set<std::uint64_t> initial_pages;
-    for(std::uint64_t page=0;page<initial;++page)initial_pages.insert(page);
-    if(const char *path=std::getenv("HBF_EVENTLAB_IMAGE_PAGE_FILE")) {
-      std::ifstream input(path);
-      if(!input)throw std::invalid_argument("cannot open EventLab image page file");
-      std::string line;
-      while(std::getline(input,line)) {
-        const auto first=line.find_first_not_of(" \t\r");
-        if(first==std::string::npos||line[first]=='#')continue;
-        const auto last=line.find_last_not_of(" \t\r");
-        const auto text=line.substr(first,last-first+1);std::size_t end=0;
-        if(text[0]=='-'||text[0]=='+')throw std::invalid_argument("invalid EventLab image page");
-        const auto base=text.rfind("0x",0)==0||text.rfind("0X",0)==0?16:10;
-        const auto page=std::stoull(text,&end,base);
-        if(end!=text.size())throw std::invalid_argument("invalid EventLab image page");
-        initial_pages.insert(page);
-      }
-    }
-    if(initial_pages.size()>image_capacity||(!initial_pages.empty()&&c->hbf_route_all))
-      throw std::invalid_argument("invalid initial image page count/routing");
-    const auto preload=setting("HBF_EVENTLAB_PRELOAD_IMAGE",1);
-    if(preload>1)throw std::invalid_argument("HBF_EVENTLAB_PRELOAD_IMAGE must be 0 or 1");
-    const auto seed_image=setting("HBF_EVENTLAB_SEED_IMAGE",0);
-    if(seed_image)
-      throw std::invalid_argument("incremental backend requires ordinary Host writes; SEED_IMAGE is unsupported");
     // Keep the streaming controller's ready queue bounded while constructing a
     // pre-existing model image. Enqueuing thousands of pages before the first
     // event jump makes the controller repeatedly scan a large blocked queue.
@@ -331,9 +359,21 @@ struct hbf_eventlab_bridge_t::implementation {
     if(owned.size()>=limit)throw std::logic_error("GPU admission exceeded bridge ownership limit");
     const auto relative=logical(mf),page=relative/4096;
     if(!config->hbf_route_all&&relative>=config->hbf_size)throw std::invalid_argument("GPU HBF address outside capacity");
+    if (tokensim) {
+      if (mf->is_write() || !tokensim_image.count(page) ||
+          !mf->get_data_size() || mf->get_data_size() > 4096 - relative % 4096)
+        throw std::invalid_argument("TokenSim replay requires a read within one initialized HBF page");
+      const auto service = tokensim->service_time(Op::Read, mf->get_data_size());
+      const Tick completion{checked_add(events.now().value, service.value)};
+      const auto id = admit(mf);
+      events.schedule_at(completion, EventPhase::Completion, [this, id, mf, completion] {
+        complete(id, mf, completion);
+      });
+      return;
+    }
     auto& slot=map_page(page);
     GpuTraceRequest r;r.source=mf->get_sub_partition_id();
-    const GlobalRequestId id{++next_id};
+    const GlobalRequestId id=admit(mf);
     r.request={id,mf->is_write()?Op::Write:Op::Read,GlobalByteAddress{slot.address+relative%4096},
       mf->get_data_size(),slot.content,{}, {},events.now()};
     r.byte_mask=mf->get_access_byte_mask();
@@ -343,10 +383,14 @@ struct hbf_eventlab_bridge_t::implementation {
       if(batch==write_content.end())batch=write_content.emplace(page,++next_content).first;
       slot.content=batch->second;r.request.content=slot.content;
     }else if(slot.content)r.request.expected_content=slot.content;
+    controller->enqueue(std::move(r));
+  }
+  GlobalRequestId admit(mem_fetch *mf) {
+    const GlobalRequestId id{++next_id};
     if(observations.out.is_open() && !mf->is_write())++observations.outstanding_reads;
     owned.emplace(id,mf);++admitted;if(mf->get_data_size()==32)++sector_requests;
     max_owned=std::max<std::uint64_t>(max_owned,owned.size());log("INGRESS",id,mf,events.now());
-    controller->enqueue(std::move(r));
+    return id;
   }
   void finish(GlobalRequestId id,const GpuRequestResult& result) {
     auto item=owned.find(id);
@@ -358,16 +402,19 @@ struct hbf_eventlab_bridge_t::implementation {
       throw std::runtime_error(reason.str());
     }
     if(item==owned.end())return; // explicit image transaction, not a GPU mf
-    auto *mf=item->second;++completed;
+    complete(id,item->second,result.completed);
+  }
+  void complete(GlobalRequestId id,mem_fetch *mf,Tick at) {
+    ++completed;
     if(mf->is_write())write_content.erase(logical(mf)/4096);
     if(mf->get_access_type()!=L1_WRBK_ACC&&mf->get_access_type()!=L2_WRBK_ACC)mf->set_reply();
     returns[mf->get_sub_partition_id()].push_back({id,mf});
     std::size_t queued=0;for(const auto& source:returns)queued+=source.second.size();
     max_return_queue=std::max<std::uint64_t>(max_return_queue,queued);
-    log("COMPLETED",id,mf,result.completed);
+    log("COMPLETED",id,mf,at);
   }
   void retire_history() {
-    if(!owned.empty()||!controller->drained()||!host->activity().drained()||!device->activity().drained())return;
+    if(tokensim || busy())return;
     if(!image_dependencies_retired) {
       for(auto& item:mapping)item.second.image={};
       image_dependencies_retired=true;
@@ -381,7 +428,7 @@ struct hbf_eventlab_bridge_t::implementation {
     // GPGPU-Sim resets domain clocks between kernels. Preserve a monotonic
     // EventLab epoch; its prior kernel must have drained before this reset.
     if(last_seconds>=0&&seconds<last_seconds) {
-      if(!owned.empty()||!controller->drained()||!host->activity().drained()||!device->activity().drained())
+      if(busy())
         throw std::logic_error("GPU clock reset with in-flight HBF work");
       retire_history();
       epoch+=last_seconds+1.0L/gpu->get_config().get_dram_freq();
@@ -392,7 +439,17 @@ struct hbf_eventlab_bridge_t::implementation {
     sampled=Tick{static_cast<std::uint64_t>(std::floor(ps))};
     // Leave the sampled endpoint open for this GPU cycle's arrivals. This
     // preserves the latest EventQueue's normal/deadline settlement semantics.
-    backend->advance_open(sampled);
+    if (tokensim) {
+      if (tokensim_max_tick && *tokensim_max_tick < sampled)
+        throw EventLimitReached("TokenSim replay run.max_tick_ps reached");
+      while (auto next = events.next_time()) {
+        if (!(*next < sampled)) break;
+        events.run_next();
+      }
+      events.advance_idle_to(sampled);
+    } else {
+      backend->advance_open(sampled);
+    }
   }
   mem_fetch *pop(unsigned source) {
     auto found=returns.find(source);if(found==returns.end()||found->second.empty())return nullptr;
@@ -406,18 +463,27 @@ struct hbf_eventlab_bridge_t::implementation {
     if(found->second.empty())returns.erase(found);
     return result.second;
   }
-  bool busy() const {return !owned.empty()||!controller->drained()||!host->activity().drained()||!device->activity().drained();}
+  bool busy() const {
+    if (tokensim) return !owned.empty() || events.pending();
+    return !owned.empty()||!controller->drained()||!host->activity().drained()||!device->activity().drained();
+  }
   void print(FILE *fp) {
     if(observations.out.is_open())observations.out.flush();
     if(gpu_returns.is_open())gpu_returns.flush();
     // Accel-Sim normally reports at each kernel boundary while its clock is
     // cumulative. Retire there as well as on a clock reset.
     retire_history();
-    const auto& c=controller->statistics();const auto& d=device->statistics();const auto& h=host->statistics();
     std::fprintf(fp,"\n========= EventLab Live GPU Backend =========\n");
     std::fprintf(fp,"EVENTLAB_GPU admitted=%llu completed=%llu returned=%llu failed=%llu owned=%zu sector32=%llu max_owned=%llu max_return_queue=%llu\n",
       (unsigned long long)admitted,(unsigned long long)completed,(unsigned long long)returned,(unsigned long long)failed,
       owned.size(),(unsigned long long)sector_requests,(unsigned long long)max_owned,(unsigned long long)max_return_queue);
+    if (tokensim) {
+      std::fprintf(fp, "EVENTLAB_TOKENSIM_RESULT reads=%llu drained=%d\n",
+                   static_cast<unsigned long long>(completed), !busy());
+      if (trace) trace.flush();
+      return;
+    }
+    const auto& c=controller->statistics();const auto& d=device->statistics();const auto& h=host->statistics();
     std::fprintf(fp,"EVENTLAB_PAGE image_pages=%llu seeded_pages=%llu reads=%llu writes=%llu mshr_hits=%llu mapped=%zu incomplete=%llu\n",
       (unsigned long long)image_pages,(unsigned long long)seeded_pages,(unsigned long long)c.page_reads,(unsigned long long)c.page_writes,
       (unsigned long long)c.mshr_hits,mapping.size(),(unsigned long long)c.incomplete_writes);

@@ -4,6 +4,10 @@ target_link_libraries(hbf_eventlab_simulated_gpu PUBLIC HBFEventLab::core)
 target_include_directories(hbf_eventlab_simulated_gpu PUBLIC include third_party/hbf_sim)
 
 if(BUILD_TESTING)
+    add_executable(gpu_tokensim_latency_tests tests/tokensim_latency.cpp)
+    target_link_libraries(gpu_tokensim_latency_tests PRIVATE HBFEventLab::simulated_gpu)
+    add_test(NAME gpu_tokensim_latency COMMAND gpu_tokensim_latency_tests)
+
     add_executable(gpu_incremental_tests tests/gpu_incremental.cpp)
     target_link_libraries(gpu_incremental_tests PRIVATE HBFEventLab::simulated_gpu)
     foreach(scenario backpressure recovery partial too_large streaming cross_unit retire_history
