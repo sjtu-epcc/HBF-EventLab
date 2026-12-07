@@ -67,6 +67,7 @@ def run_gpu(args, out, env, workloads):
                 else:
                     command += ["-gpgpu_hbf_channel_bw_gbps", "188",
                                 "-gpgpu_hbf_trace_level", "0"]
+                    case_env.update(args.fast_paths)
                     case_env.update(HBF_BACKEND="eventlab", HBF_EVENTLAB_GPU_MSHRS="512",
                                     HBF_EVENTLAB_PRELOAD_IMAGE="1", HBF_EVENTLAB_SEED_IMAGE="0",
                                     HBF_EVENTLAB_DEVICE_CONFIG=str(out / "backend.ini"),
@@ -111,12 +112,24 @@ def main(*, legacy=False):
     if legacy:
         parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--qwen-repeats", type=int, default=1)
+    parser.add_argument("--icnt-reuse", type=int, choices=(0, 1, 2), default=0)
+    parser.add_argument("--sm-wait-reuse", action="store_true")
+    parser.add_argument("--bp-fast", action="store_true")
+    parser.add_argument("--depbar-fast", action="store_true")
     qwen_mode = parser.add_mutually_exclusive_group()
     qwen_mode.add_argument("--qwen-ctas", nargs="+", type=int, metavar="CTA",
                            help="Only run the selected Qwen CTA counts in both memory modes")
     qwen_mode.add_argument("--full-qwen-only", action="store_true",
                         help="Run the original 64-CTA Qwen trace in both memory modes")
     args = parser.parse_args()
+    if args.depbar_fast and not args.bp_fast:
+        parser.error("--depbar-fast requires --bp-fast")
+    args.fast_paths = {
+        "HBF_ICNT_REUSE": str(args.icnt_reuse),
+        "HBF_SM_WAIT_REUSE": str(int(args.sm_wait_reuse)),
+        "HBF_BP_FAST": str(int(args.bp_fast)),
+        "HBF_DEPBAR_FAST": str(int(args.depbar_fast)),
+    }
     if args.qwen_repeats < 1 or (legacy and args.repeats < 1):
         parser.error("repeat counts must be positive")
     if args.qwen_ctas and any(not 1 <= count <= 64 for count in args.qwen_ctas):
@@ -158,7 +171,7 @@ def main(*, legacy=False):
         inputs.extend(replay / name for name in (
             "kernelslist.g", "image-pages.txt", (replay / "kernelslist.g").read_text().strip()))
     record_metadata(out, args, inputs, qwen_repeats=args.qwen_repeats,
-                    qwen_source_trace_sha256=source_sha)
+                    qwen_source_trace_sha256=source_sha, hbf_fast_paths=args.fast_paths)
     if not qwen_only:
         from ..backend.run import run_backend
 

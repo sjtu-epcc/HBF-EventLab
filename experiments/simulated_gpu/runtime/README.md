@@ -131,3 +131,15 @@ python3 -B -m experiments.simulated_gpu.runtime.qwen.plot \
   --candidate "$exp/results_qwen_scaling_candidate" \
   --output "$exp/results_qwen_scaling_comparison"
 ```
+
+### 构建新版并启用快路径
+
+为新版使用独立的上游 checkout 和独立的 CMake 输出目录。构建脚本会给上游
+checkout 打补丁并在其中写出 `gpu-simulator/bin/release/accel-sim.out`。
+仅更换 CMake 输出目录无法保留原 checkout 中的旧版二进制。
+
+配置 `HBF_BUILD_SM_WAIT=1` 构建 SM 等待快路径。4B 的 `--icnt-reuse 2`
+开启互连请求仲裁复用，`--sm-wait-reuse` 开启 SM 等待快路径。若需测试
+backpressure 和 depbar 快路径，构建时使用 `HBF_BUILD_DEPBAR_FAST=1`，
+运行时传入 `--bp-fast --depbar-fast`。这些运行开关只应用到 HBF 组，
+并保存在结果目录的 `metadata.json` 中。省略时，4B 比较的是默认路径。
