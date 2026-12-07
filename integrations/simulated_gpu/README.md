@@ -25,3 +25,22 @@ The script applies the EventLab hooks to that external checkout, installs the br
 The bridge implementation and controller come from the [unified configuration snapshot](https://github.com/sjtu-epcc/HBF-EventLab/tree/d32959113553ed9b38eb02bb10f3b85cb01f74e5). The interface header and five-file upstream patch derive from the collaborator's [original integration](https://github.com/geek-xiaoshuaiji/HBF-EventLab/tree/8fb8842e76cffed4ec9d268a3451e4c4a872803e/integration/accel_sim). The placement and write-coverage helpers retain their upstream notices in `third_party/hbf_sim/`.
 
 See the [GPT-2 experiment](../../experiments/simulated_gpu/gpt2/README.md) for the workload, configuration and replay checks.
+
+### Observe warp timing during a latency replay
+
+Set `HBF_EVENTLAB_WARP_TRACE` to a CSV path to record simulator core cycles for
+instruction issue and memory writeback that releases a scoreboard register.
+The CSV keys are SM, hardware warp slot, and dynamic instruction UID. The
+latency experiment uses one CTA per process and global 32-bit loads that bypass
+L1, so its target loads release through the instrumented writeback path.
+`HBF_EVENTLAB_TRACE` provides bridge ingress, completion and return in simulated
+picoseconds. Set `HBF_EVENTLAB_GPU_RETURNS` to record the bridge return sector ID,
+address, and GPU core cycle in a separate CSV.
+`HBF_EVENTLAB_READ_OBSERVATIONS` includes device response issue and
+delivery keyed by channel and transaction ID. See the
+[latency experiment](../../experiments/simulated_gpu/latency_validation/README.md)
+for the matching rules.
+
+The build also applies a CUDA 13 compatibility patch for the upstream
+`cudaDeviceProp::clockRate` assignment, whose field is absent in CUDA 13 headers.
+The patch preserves the legacy assignment for older toolkits.

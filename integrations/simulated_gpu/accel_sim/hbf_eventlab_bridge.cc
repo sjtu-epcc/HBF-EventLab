@@ -107,7 +107,7 @@ struct hbf_eventlab_bridge_t::implementation {
   std::map<std::uint64_t,std::uint64_t> write_content;
   std::map<GlobalRequestId,mem_fetch *> owned;
   std::map<unsigned,std::deque<std::pair<GlobalRequestId,mem_fetch *>>> returns;
-  std::ofstream trace;
+  std::ofstream trace, gpu_returns;
   bool diag_enabled=std::getenv("HBF_DIAG_OUTPUT")!=nullptr;
   RuntimeProfile diagnostic_profile;
   using DiagClock=std::chrono::steady_clock;
@@ -196,7 +196,8 @@ struct hbf_eventlab_bridge_t::implementation {
         if(action=="read-accepted")observations.active_read_attempts.insert(e.identity);
         if(action=="response-read-candidate" ||
            (action=="egress-ready" && observations.active_read_attempts.count(e.identity)) ||
-           (action=="response-issue" && observations.active_read_attempts.erase(e.identity))) {
+           (action=="response-issue" && observations.active_read_attempts.count(e.identity)) ||
+           (action=="delivered" && observations.active_read_attempts.erase(e.identity))) {
           observations.out<<action<<" "<<e.at.value<<" "<<e.channel<<" "<<e.identity<<"\n";
         } else if(action=="response-issue" && !observations.active_read_attempts.empty()) {
           observations.out<<"write-response-issue "<<e.at.value<<" "<<e.channel<<" "<<e.identity<<"\n";
@@ -220,6 +221,11 @@ struct hbf_eventlab_bridge_t::implementation {
     if(const char *path=std::getenv("HBF_EVENTLAB_TRACE")) {
       trace.open(path);if(!trace)throw std::invalid_argument("cannot open EventLab lifecycle trace");
       trace<<"event,id,source,tick_ps,address,bytes,write\n";
+    }
+    if(const char* path=std::getenv("HBF_EVENTLAB_GPU_RETURNS")) {
+      gpu_returns.open(path);
+      if(!gpu_returns)throw std::runtime_error("cannot open EventLab GPU return trace");
+      gpu_returns<<"id,cycle,address\n";
     }
     // An explicit symbolic initial image is programmed through the normal
     // Host/Device path, not invented in response to an unwritten-page read.
@@ -392,6 +398,9 @@ struct hbf_eventlab_bridge_t::implementation {
     auto found=returns.find(source);if(found==returns.end()||found->second.empty())return nullptr;
     auto result=found->second.front();found->second.pop_front();
     log("RETURNED",result.first,result.second,sampled);
+    if(gpu_returns.is_open())
+      gpu_returns<<result.first.value<<','<<gpu->gpu_tot_sim_cycle+gpu->gpu_sim_cycle
+                 <<','<<result.second->get_addr()<<'\n';
     if(observations.out.is_open() && !result.second->is_write())--observations.outstanding_reads;
     owned.erase(result.first);++returned;
     if(found->second.empty())returns.erase(found);
@@ -400,6 +409,7 @@ struct hbf_eventlab_bridge_t::implementation {
   bool busy() const {return !owned.empty()||!controller->drained()||!host->activity().drained()||!device->activity().drained();}
   void print(FILE *fp) {
     if(observations.out.is_open())observations.out.flush();
+    if(gpu_returns.is_open())gpu_returns.flush();
     // Accel-Sim normally reports at each kernel boundary while its clock is
     // cumulative. Retire there as well as on a clock reset.
     retire_history();

@@ -1,5 +1,6 @@
 # 构建产物与本机IDE文件
 /build*/
+/.local-hbf-sim/
 /.vs/
 /out/
 *.user
@@ -25,3 +26,8 @@ __pycache__/
 # 外部trace文件
 shared-replay*/
 shared-replay*.zip
+
+# 模拟 GPU 实验生成的 trace、测量数据、日志和图表
+/experiments/simulated_gpu/latency_validation/results/
+/experiments/simulated_gpu/runtime/backend/result/
+/experiments/simulated_gpu/runtime/qwen/result/

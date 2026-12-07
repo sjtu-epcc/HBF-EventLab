@@ -114,6 +114,20 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lost its dependency"):
             replay.prepare(capture, capture / "replay")
 
+    def test_parallel_page_order_can_change_within_a_batch(self):
+        capture = self.root / "capture"
+        source = fixture(capture, "parallel")
+        with lzma.open(source, "rt") as stream:
+            lines = stream.readlines()
+        positions = [index for index, line in enumerate(lines) if "LDG.E" in line]
+        first, last = positions[0], positions[-1]
+        lines[first], lines[last] = lines[last], lines[first]
+        with lzma.open(source, "wt") as stream:
+            stream.writelines(lines)
+        manifest = replay.prepare(capture, capture / "replay")
+        self.assertEqual([entry["target_page"] for entry in manifest["read_instructions"]],
+                         [3, 1, 2, 0])
+
     def test_rejects_parallel_destination_reuse(self):
         capture = self.root / "capture"
         source = fixture(capture, "parallel")

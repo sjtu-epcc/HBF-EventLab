@@ -89,6 +89,10 @@ def summarize(lines):
                         raise ValueError("response issued before ready")
                     returned[attempt] = tick-start
                     waiting[services.get(attempt, "other")].append(tick-start)
+        elif kind == "delivered":
+            _, _, attempt = fields
+            if attempt not in returned:
+                raise ValueError("read delivered before response issue")
         elif kind == "prior-sense":
             counts["prior_sense_block_checks"] += 1
         elif kind == "sense-candidate":

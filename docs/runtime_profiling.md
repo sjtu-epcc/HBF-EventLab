@@ -104,7 +104,7 @@ JSON的`wait_reasons`按通知原因输出固定大小的汇总，schema 1采用
 .\build\Release\hbf_eventlab_runtime_bench.exe 128 24
 ```
 
-stdout包含程序墙钟、最终Tick、事件数、Global数、响应数和介质操作数。比较开关时除墙钟外这些字段应一致。建议交替开关、重复至少三次并报告中位数；不要在构建或其他重负载验证同时运行时比较墙钟。CTest不设性能阈值，避免机器速度影响功能验证。
+stdout 包含程序墙钟、读阶段墙钟 `read_wall_ns`、该阶段的 4 KiB Host 请求数 `read_globals`、最终 Tick、事件数、Global 数、响应数和介质操作数。比较开关时，其余计数与模拟时间应一致。吞吐与峰值内存的测量方法见 [运行速度与内存实验](../experiments/simulated_gpu/runtime/README.md)。建议交替开关、重复至少三次并报告中位数；不要在构建或其他重负载验证同时运行时比较墙钟。CTest不设性能阈值，避免机器速度影响功能验证。
 
 可选Qwen可在原命令后加`--profile on`，得到`<output-prefix>.profile.json`；默认`off`，仅HBF模式可开启。实验程序自行管理输出前缀，不使用核心INI的输出路径。`--detail off --profile on`保留聚合诊断、关闭大量逐命令统计，仍保留原有访存／进度报告。其他选区、权重、计算间隔及数值核验要求见[Qwen实验](../experiments/qwen_online/README.md)。
 

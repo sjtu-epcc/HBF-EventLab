@@ -8,7 +8,7 @@ build=$(realpath -m "${2:?provide an EventLab build directory}")
 gpu="$sim/gpu-simulator/gpgpu-sim"
 [[ $(git -C "$sim" rev-parse HEAD) == 3415a3171d9312fac6a835bc1aa188f7aab685c0 ]] || { echo 'Unexpected HBF-Sim revision' >&2; exit 1; }
 [[ $(git -C "$gpu" rev-parse HEAD) == 6c3cf4ff32110908386d605a7034fc67666a92de ]] || { echo 'Run upstream make bootstrap at the pinned revision first' >&2; exit 1; }
-for patch in "$here/eventlab_backend.patch" "$here/read_observation.patch"; do
+for patch in "$here/eventlab_backend.patch" "$here/read_observation.patch" "$here/warp_observation.patch" "$here/cuda13_compat.patch"; do
     if ! git -C "$gpu" apply --reverse --check "$patch" 2>/dev/null; then
         git -C "$gpu" apply --check "$patch"
         git -C "$gpu" apply "$patch"

@@ -174,8 +174,15 @@ def prepare(capture: Path, output: Path):
                         require(all(overlaps) and opcode.startswith("LDG"), "Read buffer accessed by a non-global-load or mixed allocation instruction")
                         require(warp == 0 and inst["mask"] == 0xffffffff and inst["width"] == 4, "Unexpected read shape")
                         index = len(loads)
-                        expected = [base + index * PAGE_BYTES + lane * 4 for lane in range(32)]
-                        require(index < steps and values == expected, "Expected each page once, in order, with 32 contiguous uint32 lanes")
+                        page = (values[0] - base) // PAGE_BYTES
+                        expected = [base + page * PAGE_BYTES + lane * 4 for lane in range(32)]
+                        require(index < steps and values == expected, "Expected a page-aligned read with 32 contiguous uint32 lanes")
+                        if mode == "serial":
+                            require(page == index, "Serial page order differs from the dependency chain")
+                        else:
+                            batch_pages = {load["target_page"] for load in loads[index - index % 4:]}
+                            require(page // 4 == index // 4 and page not in batch_pages,
+                                    "Expected each group of four parallel pages exactly once")
                         require(inst["destinations"], "Missing load destination registers")
                         if mode == "serial" and index:
                             require(index - 1 in incoming, "Serial load address lost its dependency on the previous read")
@@ -190,7 +197,7 @@ def prepare(capture: Path, output: Path):
                         new_load = index
                         loads.append({"index": index, "pc": inst["pc"], "warp": warp,
                                       "destinations": inst["destinations"], "sources": inst["sources"],
-                                      "target_page": index})
+                                      "target_page": page})
                         mapped = [HBF_BASE + address - base for address in values]
                         # Expand to explicit addresses, preserving trailing immediate fields.
                         line = " ".join(tokens[:inst["width_index"] + 1] + ["0"] + [hex(x) for x in mapped] + tokens[end:]) + "\n"

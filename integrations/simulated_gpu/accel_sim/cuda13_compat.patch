@@ -1,0 +1,12 @@
+--- a/libcuda/cuda_runtime_api.cc
++++ b/libcuda/cuda_runtime_api.cc
+@@ -236,7 +236,9 @@
+     prop->sharedMemPerBlock = the_gpu->shared_mem_per_block();
+     prop->regsPerBlock = the_gpu->num_registers_per_block();
+     prop->warpSize = the_gpu->wrp_size();
++#if CUDART_VERSION < 13000
+     prop->clockRate = the_gpu->shader_clock();
++#endif
+ #if (CUDART_VERSION >= 2010)
+     prop->multiProcessorCount = the_gpu->get_config().num_shader();
+ #endif
