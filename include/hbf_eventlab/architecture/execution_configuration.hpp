@@ -43,7 +43,7 @@ struct ExecutionConfiguration {
     ReadDispatchConfiguration read_dispatch;
     std::string nand_scheduler="fcfs";
     std::string ucie_scheduler="fifo";
-    SenseOrder sense_order=SenseOrder::Accepted;
+    SenseOrder sense_order=SenseOrder::ReadyRound;
     void validate(const StaticDeviceDescription&) const;
 };
 } // namespace hbf_eventlab

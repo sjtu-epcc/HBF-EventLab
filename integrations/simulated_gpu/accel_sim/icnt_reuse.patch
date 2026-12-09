@@ -1,0 +1,472 @@
+diff --git a/src/gpgpu-sim/delayqueue.h b/src/gpgpu-sim/delayqueue.h
+--- a/src/gpgpu-sim/delayqueue.h
++++ b/src/gpgpu-sim/delayqueue.h
+@@ -45,6 +45,11 @@
+ template <class T>
+ class fifo_pipeline {
+  public:
++  bool has_payload() const {
++    for (auto node = m_head; node; node = node->m_next)
++      if (node->m_data) return true;
++    return false;
++  }
+   fifo_pipeline(const char* nm, unsigned int minlen, unsigned int maxlen) {
+     assert(maxlen);
+     m_name = nm;
+diff --git a/src/gpgpu-sim/dram.cc b/src/gpgpu-sim/dram.cc
+--- a/src/gpgpu-sim/dram.cc
++++ b/src/gpgpu-sim/dram.cc
+@@ -287,6 +287,18 @@
+   b ^= a;          \
+   a ^= b;
+ 
++bool dram_t::no_local_work() const {
++  if (que_length() || mrqq->has_payload() || rwq->has_payload() ||
++      returnq->has_payload() || RRDc || CCDc || RTWc || WTRc) return false;
++  for (unsigned i = 0; i < m_config->nbk; ++i) {
++    const auto &b = *bk[i];
++    if (b.mrq || b.RCDc || b.RASc || b.RCc || b.RPc || b.RCDWRc || b.WTPc || b.RTPc) return false;
++  }
++  for (unsigned i = 0; i < m_config->nbkgrp; ++i)
++    if (bkgrp[i]->CCDLc || bkgrp[i]->RTPLc) return false;
++  return true;
++}
++
+ void dram_t::cycle() {
+   if (!returnq->full()) {
+     dram_req_t *cmd = rwq->pop();
+diff --git a/src/gpgpu-sim/dram.h b/src/gpgpu-sim/dram.h
+--- a/src/gpgpu-sim/dram.h
++++ b/src/gpgpu-sim/dram.h
+@@ -111,6 +111,7 @@
+ 
+ class dram_t {
+  public:
++  bool no_local_work() const;
+   dram_t(unsigned int parition_id, const memory_config *config,
+          class memory_stats_t *stats, class memory_partition_unit *mp,
+          class gpgpu_sim *gpu);
+diff --git a/src/gpgpu-sim/gpu-cache.h b/src/gpgpu-sim/gpu-cache.h
+--- a/src/gpgpu-sim/gpu-cache.h
++++ b/src/gpgpu-sim/gpu-cache.h
+@@ -1279,6 +1279,7 @@
+ /// Each subclass implements its own 'access' function
+ class baseline_cache : public cache_t {
+  public:
++  bool no_local_work() const { return m_miss_queue.empty() && !access_ready() && data_port_free() && fill_port_free(); }
+   baseline_cache(const char *name, cache_config &config, int core_id,
+                  int type_id, mem_fetch_interface *memport,
+                  enum mem_fetch_status status, enum cache_gpu_level level,
+@@ -1750,6 +1751,7 @@
+ // http://www-graphics.stanford.edu/papers/texture_prefetch/
+ class tex_cache : public cache_t {
+  public:
++  bool no_local_work() const { return m_fragment_fifo.empty() && m_request_fifo.empty() && m_rob.empty() && !access_ready(); }
+   tex_cache(const char *name, cache_config &config, int core_id, int type_id,
+             mem_fetch_interface *memport, enum mem_fetch_status request_status,
+             enum mem_fetch_status rob_status)
+diff --git a/src/gpgpu-sim/gpu-sim.cc b/src/gpgpu-sim/gpu-sim.cc
+--- a/src/gpgpu-sim/gpu-sim.cc
++++ b/src/gpgpu-sim/gpu-sim.cc
+@@ -51,6 +51,20 @@
+ #include "gpu-misc.h"
+ #include "icnt_wrapper.h"
+ #include "l2cache.h"
++#include "replay_probe.h"
++static void replay_probe_report() {
++  if (probe.bench && probe.started) {
++    const auto elapsed = std::chrono::steady_clock::now() - probe.start;
++    fprintf(stderr, "KERNEL_WALL_NS %lld\n",
++            (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
++  }
++  if (probe.audit || probe.timing) probe.print();
++  if (probe.audit || probe.timing || probe.bench) {
++    const auto outstanding = probe.owned;
++    probe = ReplayProbe();
++    probe.owned = outstanding;
++  }
++}
+ #include "hbf_system.h"
+ #include "shader.h"
+ #include "stat-tool.h"
+@@ -1649,6 +1663,7 @@
+ 
+   printf("kernel_stream_id = %llu\n", streamID);
+ 
++  replay_probe_report();
+   printf("gpu_sim_cycle = %lld\n", gpu_sim_cycle);
+   printf("gpu_sim_insn = %lld\n", gpu_sim_insn);
+   printf("gpu_ipc = %12.4f\n", (float)gpu_sim_insn / gpu_sim_cycle);
+@@ -2165,16 +2180,31 @@
+ unsigned long long g_single_step =
+     0;  // set this in gdb to single step the pipeline
+ 
++#include "replay_probe.h"
++ReplayProbe probe;
++void ReplayProbe::print() {
++  fprintf(stderr,"REPLAY_PROBE cycles=%llu quiet=%llu possible=%llu reused_empty=%llu reused_blocked=%llu",
++    core, quiet, possible, reused[0], reused[1]);
++  for (unsigned i=0; i<8; ++i) fprintf(stderr," ns%u=%llu",i,ns[i]);
++  fprintf(stderr,"\n");
++}
+ void gpgpu_sim::cycle() {
++  if (probe.bench && !probe.started) {
++    probe.start = std::chrono::steady_clock::now();
++    probe.started = true;
++  }
++  ProbeTimer cycle_timer(0);
+   int clock_mask = next_clock_domain();
+ 
+   if (clock_mask & CORE) {
++    ProbeTimer timer(7);
+     // shader core loading (pop from ICNT into core) follows CORE clock
+     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++)
+       m_cluster[i]->icnt_cycle();
+   }
+   unsigned partiton_replys_in_parallel_per_cycle = 0;
+   if (clock_mask & ICNT) {
++    ProbeTimer timer(6);
+     // pop from memory controller to interconnect
+     for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; i++) {
+       mem_fetch *mf = m_memory_sub_partition[i]->top();
+@@ -2200,12 +2230,14 @@
+   partiton_replys_in_parallel += partiton_replys_in_parallel_per_cycle;
+ 
+   if (clock_mask & DRAM) {
++    ProbeTimer timer(4);
+     // Clock every HBF stack exactly once, then let memory partitions drain and
+     // inject in a GPU-wide rotating order.  Advance the cursor only after an
+     // actual admission so periodic device service cannot phase-lock priority.
+     if (m_memory_config->hbf_enabled && m_hbf_system &&
+         m_memory_config->m_n_mem > 0) {
+       m_hbf_system->cycle_at(dram_time - m_config.dram_period);
++      ProbeTimer timer(3);
+       const unsigned partition_count = m_memory_config->m_n_mem;
+       const unsigned start = m_hbf_partition_rr_next % partition_count;
+       bool admitted = false;
+@@ -2246,6 +2278,7 @@
+   // L2 operations follow L2 clock domain
+   unsigned partiton_reqs_in_parallel_per_cycle = 0;
+   if (clock_mask & L2) {
++    ProbeTimer timer(5);
+     m_power_stats->pwr_mem_stat->l2_cache_stats[CURRENT_STAT_IDX].clear();
+     for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; i++) {
+       // move memory request from interconnect into memory partition (if not
+@@ -2273,10 +2306,13 @@
+   }
+ 
+   if (clock_mask & ICNT) {
++    ProbeTimer timer(1);
+     icnt_transfer();
+   }
+ 
+   if (clock_mask & CORE) {
++    {
++    ProbeTimer timer(2);
+     // L1 cache + shader core pipeline stages
+     m_power_stats->pwr_mem_stat->core_cache_stats[CURRENT_STAT_IDX].clear();
+     for (unsigned i = 0; i < m_shader_config->n_simt_clusters; i++) {
+@@ -2296,6 +2332,7 @@
+           gpu_occupancy.aggregate_warp_slot_filled,
+           gpu_occupancy.aggregate_theoretical_warp_slots);
+     }
++    }
+     float temp = 0;
+     for (unsigned i = 0; i < m_shader_config->num_shader(); i++) {
+       temp += m_shader_stats->m_pipeline_duty_cycle[i];
+@@ -2327,6 +2364,26 @@
+ 
+     issue_block2core();
+     decrement_kernel_latency();
++    if (probe.audit || probe.timing) ++probe.core;
++    if (probe.audit) {
++      const auto insn = gpu_sim_insn;
++      if (probe.prior_owned && !probe.moved && probe.prior_insn == insn)
++        ++probe.possible;
++      if (probe.prior_quiet && !probe.moved && probe.prior_insn == insn)
++        ++probe.quiet;
++      bool q = probe.owned && !get_more_cta_left() && !icnt_busy();
++      for (auto *k : m_running_kernels) if (k && k->m_kernel_TB_latency) q = false;
++      for (unsigned i=0; q && i<m_shader_config->n_simt_clusters; ++i)
++        q = m_cluster[i]->waiting_on_memory();
++      for (unsigned i=0; q && i<m_memory_config->m_n_mem_sub_partition; ++i)
++        q = m_memory_sub_partition[i]->no_local_work();
++      for (unsigned i=0; q && i<m_memory_config->m_n_mem; ++i)
++        q = m_memory_partition_unit[i]->no_local_work();
++      probe.prior_quiet = q;
++      probe.prior_owned = probe.owned;
++      probe.prior_insn = insn;
++      probe.moved = false;
++    }
+ 
+     // Depending on configuration, invalidate the caches once all of threads are
+     // completed.
+diff --git a/src/gpgpu-sim/l2cache.cc b/src/gpgpu-sim/l2cache.cc
+--- a/src/gpgpu-sim/l2cache.cc
++++ b/src/gpgpu-sim/l2cache.cc
+@@ -44,6 +44,7 @@
+ #include "gpu-sim.h"
+ #include "histogram.h"
+ #include "l2cache.h"
++#include "replay_probe.h"
+ #include "l2cache_trace.h"
+ #include "mem_fetch.h"
+ #include "mem_latency_stat.h"
+@@ -252,6 +253,7 @@
+     if (m_sub_partition[p]->dram_L2_queue_full()) continue;
+     mem_fetch *mf_return = m_hbf_system->pop_return_for(global_spid);
+     if (!mf_return) continue;
++    if (probe.audit) { --probe.owned; probe.moved = true; }
+     if (mf_return->get_access_type() == L1_WRBK_ACC ||
+         mf_return->get_access_type() == L2_WRBK_ACC) {
+       set_done(mf_return);
+@@ -279,6 +281,7 @@
+     if (m_hbf_system->full(mf->get_addr(), mf->is_write())) continue;
+     m_sub_partition[spid]->L2_dram_queue_pop();
+     m_hbf_system->push(mf);
++    if (probe.audit) { ++probe.owned; probe.moved = true; }
+     mf->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE,
+                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+     m_arbitration_metadata.borrow_credit(spid);
+diff --git a/src/gpgpu-sim/l2cache.h b/src/gpgpu-sim/l2cache.h
+--- a/src/gpgpu-sim/l2cache.h
++++ b/src/gpgpu-sim/l2cache.h
+@@ -74,6 +74,7 @@
+ // - It does not connect directly with the interconnection network.
+ class memory_partition_unit {
+  public:
++  bool no_local_work() const { return m_dram_latency_queue.empty() && m_dram->no_local_work(); }
+   memory_partition_unit(unsigned partition_id, const memory_config *config,
+                         class memory_stats_t *stats, class gpgpu_sim *gpu,
+                         class hbf_system_t *hbf_system = NULL);
+@@ -170,6 +171,11 @@
+ 
+ class memory_sub_partition {
+  public:
++  bool no_local_work() const {
++    return m_rop.empty() && !m_icnt_L2_queue->has_payload() &&
++      !m_L2_dram_queue->has_payload() && !m_dram_L2_queue->has_payload() &&
++      !m_L2_icnt_queue->has_payload() && (!m_L2cache || m_L2cache->no_local_work());
++  }
+   memory_sub_partition(unsigned sub_partition_id, const memory_config *config,
+                        class memory_stats_t *stats, class gpgpu_sim *gpu);
+   ~memory_sub_partition();
+@@ -220,7 +226,7 @@
+   // data
+   unsigned m_id;  //< the global sub partition ID
+   const memory_config *m_config;
+-  class l2_cache *m_L2cache;
++  class l2_cache *m_L2cache = nullptr;
+   class L2interface *m_L2interface;
+   class gpgpu_sim *m_gpu;
+   partition_mf_allocator *m_mf_allocator;
+diff --git a/src/gpgpu-sim/local_interconnect.cc b/src/gpgpu-sim/local_interconnect.cc
+--- a/src/gpgpu-sim/local_interconnect.cc
++++ b/src/gpgpu-sim/local_interconnect.cc
+@@ -35,6 +35,7 @@
+ #include <utility>
+ 
+ #include "local_interconnect.h"
++#include "replay_probe.h"
+ #include "mem_fetch.h"
+ 
+ xbar_router::xbar_router(unsigned router_id, enum Interconnect_type m_type,
+@@ -63,6 +64,10 @@
+     active_out_buffers = n_shader;
+   }
+ 
++  const char *reuse = std::getenv("HBF_ICNT_REUSE");
++  reuse_enabled = m_type == REQ_NET && !verbose && reuse &&
++                  (std::strcmp(reuse, "1") == 0 || std::strcmp(reuse, "2") == 0);
++  reuse_empty = reuse && std::strcmp(reuse, "1") == 0;
+   cycles = 0;
+   conflicts = 0;
+   out_buffer_full = 0;
+@@ -80,6 +85,7 @@
+ void xbar_router::Push(unsigned input_deviceID, unsigned output_deviceID,
+                        void* data, unsigned int size) {
+   assert(input_deviceID < total_nodes);
++  reuse_valid = false;
+   in_buffers[input_deviceID].push(Packet(data, output_deviceID));
+   packets_num++;
+ }
+@@ -90,6 +96,7 @@
+ 
+   if (!out_buffers[ouput_deviceID].empty()) {
+     data = out_buffers[ouput_deviceID].front().data;
++    reuse_valid = false;
+     out_buffers[ouput_deviceID].pop();
+   }
+ 
+@@ -191,6 +198,19 @@
+ // IEEE/ACM transactions on networking 2 (1999): 188-201.
+ // https://www.cs.rutgers.edu/~sn624/552-F18/papers/islip.pdf
+ void xbar_router::iSLIP_Advance() {
++  if (reuse_enabled && reuse_valid) {
++    if (probe.audit) ++probe.reused[reuse_active];
++    conflicts += reuse_conflicts;
++    conflicts_util += reuse_conflicts;
++    cycles_util += reuse_active;
++    out_buffer_full += reuse_full;
++    in_buffer_util += reuse_in;
++    out_buffer_util += reuse_out;
++    if (reuse_active)
++      grant_cycles_count = grant_cycles_count == 1 ? grant_cycles : grant_cycles_count - 1;
++    ++cycles;
++    return;
++  }
+   bool active = false;
+ 
+   unsigned conflict_sub = 0;
+@@ -279,11 +299,22 @@
+   }
+ 
+   // collect some stats about buffer util
++  const auto prior_in = in_buffer_util, prior_out = out_buffer_util;
+   for (unsigned i = 0; i < total_nodes; ++i) {
+     in_buffer_util += in_buffers[i].size();
+     out_buffer_util += out_buffers[i].size();
+   }
+ 
++  if (reuse_enabled && reqs == 0 && (active || reuse_empty)) {
++    // With zero grants every distinct requested destination was full.
++    reuse_valid = true;
++    reuse_active = active;
++    reuse_conflicts = conflict_sub;
++    reuse_full = destination_set.size();
++    reuse_in = in_buffer_util - prior_in;
++    reuse_out = out_buffer_util - prior_out;
++  }
++  if (probe.audit && reqs) probe.moved = true;
+   cycles++;
+ }
+ 
+diff --git a/src/gpgpu-sim/local_interconnect.h b/src/gpgpu-sim/local_interconnect.h
+--- a/src/gpgpu-sim/local_interconnect.h
++++ b/src/gpgpu-sim/local_interconnect.h
+@@ -83,6 +83,9 @@
+ 
+  private:
+   void iSLIP_Advance();
++  bool reuse_enabled, reuse_empty, reuse_valid = false, reuse_active = false;
++  unsigned reuse_conflicts = 0, reuse_full = 0;
++  unsigned long long reuse_in = 0, reuse_out = 0;
+   void RR_Advance();
+   void Perfect_Advance();
+ 
+diff --git a/src/gpgpu-sim/replay_probe.h b/src/gpgpu-sim/replay_probe.h
+new file mode 100644
+--- /dev/null
++++ b/src/gpgpu-sim/replay_probe.h
+@@ -0,0 +1,27 @@
++#pragma once
++#include <chrono>
++#include <cstring>
++#include <cstdlib>
++inline bool probe_flag(const char *name) {
++  const char *v = std::getenv(name);
++  return v && std::strcmp(v, "1") == 0;
++}
++struct ReplayProbe {
++  bool timing = probe_flag("HBF_GPU_TIMING"), audit = probe_flag("HBF_GPU_AUDIT");
++  unsigned long long ns[8] = {}, reused[2] = {}, owned = 0, prior_owned = 0;
++  unsigned long long core = 0, quiet = 0, possible = 0;
++  bool moved = false, prior_quiet = false;
++  unsigned long long prior_insn = 0;
++  bool bench = probe_flag("HBF_GPU_BENCH"), started = false;
++  std::chrono::steady_clock::time_point start;
++  void print();
++};
++extern ReplayProbe probe;
++struct ProbeTimer {
++  using Clock = std::chrono::steady_clock;
++  unsigned id;
++  Clock::time_point start;
++  explicit ProbeTimer(unsigned i) : id(i) { if (probe.timing) start = Clock::now(); }
++  ~ProbeTimer() { if (probe.timing) probe.ns[id] += std::chrono::duration_cast<
++      std::chrono::nanoseconds>(Clock::now() - start).count(); }
++};
+diff --git a/src/gpgpu-sim/shader.cc b/src/gpgpu-sim/shader.cc
+--- a/src/gpgpu-sim/shader.cc
++++ b/src/gpgpu-sim/shader.cc
+@@ -31,6 +31,7 @@
+ // POSSIBILITY OF SUCH DAMAGE.
+ 
+ #include "shader.h"
++#include "replay_probe.h"
+ #include <float.h>
+ #include <limits.h>
+ #include <string.h>
+@@ -1130,6 +1131,32 @@
+ extern void eventlab_observe_sm(const gpgpu_sim*,unsigned,unsigned,unsigned long long,bool,bool);
+ // Each issue() invokes all schedulers synchronously on this simulation thread.
+ static thread_local bool observe_sm, any_ready, any_issued;
++bool ldst_unit::no_local_work() const {
++  if (!m_dispatch_reg->empty() || !m_response_fifo.empty() || m_next_global ||
++      !m_next_wb.empty() || !m_L1C->no_local_work() || !m_L1T->no_local_work() ||
++      (m_L1D && !m_L1D->no_local_work())) return false;
++  for (unsigned s = 0; s < m_pipeline_depth; ++s)
++    if (!m_pipeline_reg[s]->empty()) return false;
++  for (const auto &bank : l1_latency_queue)
++    for (const auto *entry : bank) if (entry) return false;
++  return true;
++}
++bool shader_core_ctx::waiting_on_memory() {
++  if (m_inst_fetch_buffer.m_valid || !m_L1I->no_local_work() || !m_ldst_unit->no_local_work()) return false;
++  for (auto *bus : m_result_bus) if (bus->any()) return false;
++  for (unsigned w = 0; w < m_warp.size(); ++w) {
++    auto &warp = *m_warp[w];
++    if (warp.done_exit()) continue;
++    auto *inst = warp.ibuffer_next_inst();
++    if (warp.num_issued_inst_in_pipeline() || warp.imiss_pending() ||
++        warp.functional_done() || !warp.ibuffer_next_valid() || !inst ||
++        inst->m_is_cdp || !m_scoreboard->checkCollision(w, inst)) return false;
++    unsigned pc, rpc;
++    get_pdom_stack_top_info(w, inst, &pc, &rpc);
++    if (pc != inst->pc) return false;
++  }
++  return true;
++}
+ void shader_core_ctx::issue() {
+   observe_sm = get_not_completed() && get_kernel() && eventlab_reads_observed(m_gpu);
+   if (observe_sm) any_ready = any_issued = false;
+@@ -1565,6 +1592,7 @@
+     }
+   }
+ 
++  if (probe.audit && issued_inst) probe.moved = true;
+   if (observe_sm) {
+     any_ready |= ready_inst;
+     any_issued |= issued_inst;
+diff --git a/src/gpgpu-sim/shader.h b/src/gpgpu-sim/shader.h
+--- a/src/gpgpu-sim/shader.h
++++ b/src/gpgpu-sim/shader.h
+@@ -1345,6 +1345,7 @@
+ 
+ class ldst_unit : public pipelined_simd_unit {
+  public:
++  bool no_local_work() const;
+   ldst_unit(mem_fetch_interface *icnt,
+             shader_core_mem_fetch_allocator *mf_allocator,
+             shader_core_ctx *core, opndcoll_rfu_t *operand_collector,
+@@ -2059,6 +2060,7 @@
+ 
+ class shader_core_ctx : public core_t {
+  public:
++  bool waiting_on_memory();
+   // creator:
+   shader_core_ctx(class gpgpu_sim *gpu, class simt_core_cluster *cluster,
+                   unsigned shader_id, unsigned tpc_id,
+@@ -2612,6 +2614,12 @@
+ 
+ class simt_core_cluster {
+  public:
++  bool waiting_on_memory() {
++    if (!m_response_fifo.empty()) return false;
++    for (unsigned i = 0; i < m_config->n_simt_cores_per_cluster; ++i)
++      if (m_core[i]->get_not_completed() && !m_core[i]->waiting_on_memory()) return false;
++    return true;
++  }
+   simt_core_cluster(class gpgpu_sim *gpu, unsigned cluster_id,
+                     const shader_core_config *config,
+                     const memory_config *mem_config, shader_core_stats *stats,

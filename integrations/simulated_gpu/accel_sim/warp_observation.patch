@@ -1,0 +1,46 @@
+--- a/src/gpgpu-sim/shader.cc
++++ b/src/gpgpu-sim/shader.cc
+@@ -1034,6 +1034,25 @@
+   }
+ }
+ 
++// Opt-in instruction timeline for the single-CTA latency microbenchmark.
++static void eventlab_observe_warp(const char *event, const warp_inst_t &inst,
++                                  unsigned sm, unsigned long long cycle) {
++  static FILE *out = []() -> FILE * {
++    const char *path = getenv("HBF_EVENTLAB_WARP_TRACE");
++    if (!path) return nullptr;
++    FILE *file = fopen(path, "w");
++    if (!file) throw std::runtime_error("cannot open EventLab warp trace");
++    fprintf(file, "event,sm,warp,uid,cycle,pc,load,barrier,address\n");
++    return file;
++  }();
++  if (!out) return;
++  fprintf(out, "%s,%u,%u,%u,%llu,%llx,%d,%d,%llu\n", event, sm,
++          inst.warp_id(), inst.get_uid(), cycle,
++          (unsigned long long)inst.pc, inst.is_load(), inst.op == BARRIER_OP,
++          (unsigned long long)(inst.is_load() && inst.active_count()
++                                  ? inst.get_addr(0) : 0));
++}
++
+ void shader_core_ctx::issue_warp(register_set &pipe_reg_set,
+                                  const warp_inst_t *next_inst,
+                                  const active_mask_t &active_mask,
+@@ -1051,6 +1070,8 @@
+       m_warp[warp_id]->get_streamID());  // dynamic instruction information
+   m_stats->shader_cycle_distro[2 + (*pipe_reg)->active_count()]++;
+   func_exec_inst(**pipe_reg);
++  eventlab_observe_warp("issue", **pipe_reg, get_sid(),
++                        m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
+ 
+   // Add LDGSTS instructions into a buffer
+   unsigned int ldgdepbar_id = m_warp[warp_id]->m_ldgdepbar_id;
+@@ -2735,6 +2756,8 @@
+               m_pending_writes[m_next_wb.warp_id()].erase(m_next_wb.out[r]);
+               m_scoreboard->releaseRegister(m_next_wb.warp_id(),
+                                             m_next_wb.out[r]);
++              eventlab_observe_warp("release", m_next_wb, m_core->get_sid(),
++                  m_core->get_gpu()->gpu_tot_sim_cycle + m_core->get_gpu()->gpu_sim_cycle);
+               insn_completed = true;
+             }
+           } else {  // shared

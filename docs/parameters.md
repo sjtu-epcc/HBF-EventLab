@@ -98,7 +98,7 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 
 | 完整配置键 | 默认值 | 含义、范围与零值语义 |
 |---|---|---|
-| `host.send_policy` | `fcfs` | `fcfs`：每 channel 当前合法候选中先入队者优先，受阻者可被越过；`fill_open`：补齐已打开 DLU 优先，其次 replay，再按入队顺序。 |
+| `host.send_policy` | `fcfs` | `fcfs`：每 channel 当前合法候选中先入队者优先，受阻者可被越过；`fill_open`：补齐已打开 DLU 优先，其次 replay，再按入队顺序。`same_read_page` 用于读次序实验，优先发送与该 channel 最近一次成功移交的读处于同一逻辑 DLU 的合法读，其余按入队序。 |
 | `host.write_mode` | `fragment64` | `fragment64` 或 `burst4096`；后者要求设备支持 write burst，且输入能覆盖完整 local DLU。不自动改变组包。 |
 | `host.read_hint_mode` | `tail_batch` | `tail_batch` 或 `all_regular`；前者在每 Global、每 channel 的最后一条读使用 Batch。 |
 | `host.max_open_dlus_per_channel` | `2` | 正数。Host 活跃写 DLU 数：从首条命令 Taken 到该 DLU 已移交命令全部收到响应；不是 Device Pending 数。 |
@@ -144,7 +144,7 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 | `execution.read_dispatch.policy` | `window` | 当前配置入口只提供 window 策略；API 可以注入自定义实现。 |
 | `execution.read_dispatch.wait_ps` | `10000` | 窗口等待时间；0 表示不等待累积。 |
 | `execution.read_dispatch.threshold` | `32` | 等待 Core sense 的窗口成员数触发阈值；0 关闭数量触发，timer 和 Batch 仍可释放。 |
-| `execution.nand_scheduler.sense_order` | `accepted` | 同 Bank 的 sense 排序模型。`accepted` 依据 Base Die 正式接受序。实验值 `ready_round` 将同一释放批次中已通过读依赖检查的 miss 归为同一轮；当时受阻的读在首次通过检查的调度轮次加入。等待 Bank 或缓存填充槽时保留轮次。NAND 策略可从本 Bank 最早一轮中任选合法候选，后轮 miss 等待，独立缓存命中仍可直接服务。 |
+| `execution.nand_scheduler.sense_order` | `ready_round` | 同 Bank 的 sense 排序模型。`accepted` 依据 Base Die 正式接受序。实验值 `ready_round` 将同一释放批次中已通过读依赖检查的 miss 归为同一轮；当时受阻的读在首次通过检查的调度轮次加入。等待 Bank 或缓存填充槽时保留轮次。NAND 策略可从本 Bank 最早一轮中任选合法候选，后轮 miss 等待，独立缓存命中仍可直接服务。 |
 | `execution.nand_scheduler.policy` | `fcfs` | `fcfs`：合法候选按现有序号优先；`read_priority`：合法读优先，再按序号／ID，program与erase之间仍为FCFS。非抢占，不绕过窗口／顺序／资源限制；持续读可能使写饥饿。 |
 | `execution.ucie_scheduler.policy` | `fifo` | 当前配置入口只提供返回方向 FIFO 仲裁。 |
 

@@ -19,12 +19,15 @@ int main(int argc,char**argv){try{
     TensorAccessBridge bridge(resolve_configuration(c),{{"tensor",GlobalByteAddress{},bytes,1}},{},nullptr,profile.get());
     using Clock=std::chrono::steady_clock;const auto start=Clock::now();
     const auto init=bridge.initialize("tensor");if(!init.success)throw std::runtime_error(init.reason);
+    const auto read_start=Clock::now();
     for(std::uint64_t i=0;i<passes;++i){const auto r=bridge.access("tensor",0,bytes,Tick{1000});if(!r.success)throw std::runtime_error(r.reason);}
+    const auto read_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-read_start).count();
     const auto report=bridge.finish();const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
     if(profile){profile->write_json(output);output.close();if(!output)throw std::runtime_error("profile close failed");}
     const auto& h=bridge.session().host().statistics();const auto& d=bridge.session().device().statistics();
     const bool ok=report.run.status==RunStatus::Completed&&report.run.workload_success&&report.run.host.drained()&&report.run.device.drained();
     std::cout<<"{\"success\":"<<(ok?"true":"false")<<",\"program_wall_ns\":"<<ns<<",\"final_tick\":"<<report.run.at.value
+        <<",\"read_wall_ns\":"<<read_ns<<",\"read_globals\":"<<pages*passes
         <<",\"events\":"<<report.run.events<<",\"globals\":"<<bridge.session().host().results().size()<<",\"responses\":"<<h.responses
         <<",\"programs\":"<<d.programs<<",\"senses\":"<<d.senses<<",\"cache_hits\":"<<d.cache_hits<<"}\n";
     return ok?0:2;

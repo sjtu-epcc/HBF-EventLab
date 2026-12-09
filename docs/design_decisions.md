@@ -2121,7 +2121,7 @@
 | 正式接受序 `accepted` | 命令进入 Base Die 正式处理、占用 outstanding 名额时取得序号。较早接受、尚待服务的同 Bank 读可以挡住后续 miss，即使前者尚未释放或仍受读组依赖约束。 |
 | 就绪轮次 `ready_round` | 同批释放且已通过读依赖检查的 miss 取得同一轮次；释放时仍受阻的读在首次通过检查的调度轮次加入。等待 Bank 空闲或缓存填充槽时保留轮次。NAND 策略可从本 Bank 最早轮次的合法候选中选择，后续轮次等待。 |
 | 缓存与返回 | 正式接受时即可检查 Bank Cache。无保序依赖的命中可以在 timer 到期前取得数据；同组读取数和返回仍受组头约束。响应另经出口缓冲和链路仲裁。 |
-| 配置 | `execution.nand_scheduler.sense_order` 默认 `accepted`。轮内优先级由 `execution.nand_scheduler.policy` 决定。参见[参数说明](parameters.md)。 |
+| 配置 | `execution.nand_scheduler.sense_order` 默认 `ready_round`。复现接受序基线时显式设为 `accepted`。轮内优先级由 `execution.nand_scheduler.policy` 决定。参见[参数说明](parameters.md)。 |
 | 实现 | [DeviceDriver](../src/runtime/device_driver.cpp) 中的 `release_batches()`、`prior_sense()` 和 `execute_media()`。 |
 | 验证 | [设备测试](../tests/device.cpp) 中的 `sense_order_policy`、`sense_order_blocked` 和 `sense_ready_round` 分别检查接受序、依赖解除及同轮选择。四个同轮未命中读可按反向偏好执行，第五个晚到的 miss 等待，独立缓存命中可先返回。 |
 | 关联条目 | [ADR-LOOP-R03](#adr-loop-r03)；[ADR-LOOP-P07](#adr-loop-p07) |

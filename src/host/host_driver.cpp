@@ -129,7 +129,9 @@ void HostDriver::pump(ChannelId ch) {
             break;
         }
         std::optional<SendUnitId> candidate;
-        if(config_.send_policy=="fcfs" && channel.enqueue_order_matches_id) {
+        std::vector<HostSendCandidate> candidates;
+        // Read-order tracing needs every eligible candidate after handoff.
+        if(config_.send_policy=="fcfs" && channel.enqueue_order_matches_id && !read_order_out_) {
             // With monotonic enqueue IDs the first eligible unit also has the
             // earliest enqueue sequence. Delayed releases and retries can
             // break that invariant and use the general policy path below.
@@ -141,12 +143,13 @@ void HostDriver::pump(ChannelId ch) {
                 break;
             }
         } else {
-            std::vector<HostSendCandidate> candidates;
             for(auto uid:channel.queue) {
                 if(profile_)profile_->add(RuntimeCounter::PumpQueueVisits);
                 const auto& u=units_.at(uid);if(tried.count(uid)||!eligible(u))continue;
                 const bool open=u.content && channel.open.count({*u.content,u.fragments.front().logical.page});
-                candidates.push_back({uid,open,u.replay,u.enqueue_sequence});
+                const bool same=u.op==Op::Read && channel.last_read_page &&
+                  channel.last_read_page->value==u.fragments.front().address.local.value/dlu_bytes;
+                candidates.push_back({uid,open,u.replay,u.enqueue_sequence,same});
             }
             if(!candidates.empty()) {
                 if(profile_)profile_->add(RuntimeCounter::PumpCandidates,candidates.size());
@@ -177,6 +180,17 @@ void HostDriver::pump(ChannelId ch) {
         }
         if(!handoff.attempt)throw std::logic_error("Taken without attempt identity");
         if(profile_)profile_->add(RuntimeCounter::HandoffTaken);
+        if(u.op==Op::Read) {
+            channel.last_read_page=LocalDlu{f.address.local.value/dlu_bytes};
+            if(read_order_out_)for(const auto& candidate:candidates) {
+                const auto& alternative=units_.at(candidate.id);
+                if(alternative.op!=Op::Read)continue;
+                const auto& frag=alternative.fragments.front();
+                *read_order_out_<<"host-read-option "<<events_.now().value<<" "<<handoff.attempt->value
+                    <<" "<<ch<<" "<<chosen.value<<" "<<candidate.id.value<<" "<<frag.parent.value
+                    <<" "<<frag.address.local.value<<"\n";
+            }
+        }
         u.capacity_at_handoff=capacity_progress_[ch];u.order_retry_allowed=false;
         if(u.retry==RetryKind::PendingLimit) {++u.pending_retries;++stats_.pending_retry_commands;}
         else if(u.retry==RetryKind::Timeout && u.handoffs)++stats_.timeout_retry_commands;

@@ -374,7 +374,7 @@ class ReverseNand final:public INandSchedulingPolicy {
 public:std::uint64_t select(const std::vector<MediaCandidateView>& c)const override{return c.back().identity;}
 };
 void sense_order_policy() {
-    ExecutionConfiguration c;c.read_dispatch.wait=Tick{50000};c.read_dispatch.threshold=3;
+    ExecutionConfiguration c;c.sense_order=SenseOrder::Accepted;c.read_dispatch.wait=Tick{50000};c.read_dispatch.threshold=3;
     Fixture f(c,256,Tick{10000000},std::make_unique<ReverseNand>());
     f.warm({},3);f.trace.clear();
     for(PageId p=0;p<3;++p)f.send(f.tx(Op::Read,{},p));

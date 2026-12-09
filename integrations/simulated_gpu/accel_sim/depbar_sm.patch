@@ -1,0 +1,222 @@
+--- a/src/gpgpu-sim/gpu-cache.h
++++ b/src/gpgpu-sim/gpu-cache.h
+@@ -1239,6 +1239,7 @@
+   void get_sub_stats_pw(struct cache_sub_stats_pw &css) const;
+ 
+   void sample_cache_port_utility(bool data_port_busy, bool fill_port_busy);
++  void count_idle_port_cycles(unsigned cycles) { m_cache_port_available_cycles += cycles; }
+ 
+  private:
+   bool check_valid(int type, int status) const;
+@@ -1280,6 +1281,8 @@
+ class baseline_cache : public cache_t {
+  public:
+   bool no_local_work() const { return m_miss_queue.empty() && !access_ready() && data_port_free() && fill_port_free(); }
++  // When no_local_work() holds, baseline_cache::cycle only samples a free port.
++  void clock_idle_ports(unsigned cycles) { m_stats.count_idle_port_cycles(cycles); }
+   baseline_cache(const char *name, cache_config &config, int core_id,
+                  int type_id, mem_fetch_interface *memport,
+                  enum mem_fetch_status status, enum cache_gpu_level level,
+--- a/src/gpgpu-sim/shader.h
++++ b/src/gpgpu-sim/shader.h
+@@ -1372,6 +1372,12 @@
+     return m_icnt->full(m_dispatch_reg->accessq_back().get_size()+READ_PACKET_SIZE,false);
+   }
+   void clock_blocked_load();
++  void clock_idle_copy_wait() {
++    const unsigned cycles = clock_multiplier();
++    m_L1C->clock_idle_ports(cycles);
++    if (m_L1D) m_L1D->clock_idle_ports(cycles);
++    // An empty texture cache has no per-cycle port sample.
++  }
+   void advance_idle_cache_clocks() {
+     for (unsigned sub=0; sub<clock_multiplier(); ++sub) {
+       m_L1T->cycle();
+@@ -2097,6 +2103,10 @@
+   bool waiting_on_memory();
+  private:
+   bool stable_scoreboard_wait();
++  bool stable_copy_wait(bool *mixed = nullptr);
++  void invalidate_copy_wait();
++  bool copy_wait_valid = false;
++  bool copy_wait_mixed = false;
+   void record_wait_state() const;
+   unsigned bp_quiet=0, bp_uid=0, bp_remaining=0;
+   bool wait_valid = false;
+--- a/src/gpgpu-sim/shader.cc
++++ b/src/gpgpu-sim/shader.cc
+@@ -508,6 +508,7 @@
+ 
+ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
+                              bool reset_not_completed) {
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+ 
+   if (reset_not_completed) {
+@@ -899,6 +900,16 @@
+   unsigned long long skipped=0;
+   ~BackpressureRun(){if(fast)fprintf(stderr,"BP_SKIPPED %llu\n",skipped);}
+ } bp;
++struct CopyWaitRun {
++  const bool fast = probe_flag("HBF_DEPBAR_FAST");
++  const bool shadow = probe_flag("HBF_DEPBAR_SHADOW");
++  unsigned long long skipped = 0, predictions = 0, mixed_cycles = 0, errors = 0, wakes = 0;
++  ~CopyWaitRun() {
++    if (fast || shadow)
++      fprintf(stderr, "COPY_WAIT skipped=%llu predictions=%llu mixed=%llu errors=%llu wakes=%llu\n",
++              skipped, predictions, mixed_cycles, errors, wakes);
++  }
++} copy_wait;
+ }
+ 
+ static FILE *bp_trace(const char *stage,unsigned core,unsigned long long t){
+@@ -1953,6 +1964,7 @@
+ 
+ // Add this function to unset depbar
+ void shader_core_ctx::unset_depbar(const warp_inst_t &inst) {
++  invalidate_copy_wait();
+   bool done_flag = true;
+   unsigned int end_group = m_warp[inst.warp_id()]->m_depbar_start_id == 0
+                                ? m_warp[inst.warp_id()]->m_ldgdepbar_buf.size()
+@@ -3794,6 +3806,36 @@
+   return has_warp;
+ }
+ 
++void shader_core_ctx::invalidate_copy_wait() {
++  if (copy_wait_valid) {
++    copy_wait_valid = false;
++    ++copy_wait.wakes;
++  }
++}
++
++bool shader_core_ctx::stable_copy_wait(bool *mixed) {
++  if (m_inst_fetch_buffer.m_valid || !m_L1I->no_local_work() ||
++      !m_ldst_unit->no_local_work() || !m_operand_collector.idle()) return false;
++  for (auto &stage : m_pipeline_reg) if (stage.has_ready()) return false;
++  for (const auto *bus : m_result_bus) if (bus->any()) return false;
++  for (const auto *unit : m_fu)
++    if (unit != m_ldst_unit && !unit->idle_for_wait()) return false;
++  bool has_copy_waiter = false;
++  bool has_barrier_waiter = false;
++  for (const auto *warp : m_warp) {
++    if (warp->done_exit()) continue;
++    // Fetch can advance a waiting warp with an empty I-buffer or reclaim an
++    // exiting warp. Exclude these as well as unrelated synchronization modes.
++    if (warp->functional_done() || warp->imiss_pending() || warp->ibuffer_empty() ||
++        warp->get_membar() || warp->get_n_atomic() || !warp->stores_done()) return false;
++    if (warp->m_waiting_ldgsts) has_copy_waiter = true;
++    else if (warp_waiting_at_barrier(warp->get_warp_id())) has_barrier_waiter = true;
++    else return false;
++  }
++  if (mixed) *mixed = has_barrier_waiter;
++  return has_copy_waiter;
++}
++
+ void shader_core_ctx::record_wait_state() const {
+   static FILE *file = []() -> FILE* {
+     const char *name = std::getenv("HBF_SM_STATE_LOG");
+@@ -3813,6 +3855,30 @@
+   if (!isactive() && get_not_completed() == 0) return;
+ 
+   m_stats->shader_cycles[m_sid]++;
++  if (copy_wait_valid && !copy_wait.shadow) {
++    writeback();
++    m_ldst_unit->clock_idle_copy_wait();
++    m_L1I->clock_idle_ports(m_config->inst_fetch_throughput);
++    m_operand_collector.advance_empty(m_config->reg_file_port_throughput);
++    m_stats->shader_cycle_distro[0] += schedulers.size();
++    Issue_Prio = (Issue_Prio + 1) % schedulers.size();
++    if (get_kernel() && eventlab_reads_observed(m_gpu))
++      eventlab_observe_sm(m_gpu, get_kernel()->get_uid(), get_sid(),
++                          m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle, false, false);
++    ++copy_wait.skipped;
++    copy_wait.mixed_cycles += copy_wait_mixed;
++    record_wait_state();
++    return;
++  }
++  const bool predict_copy = copy_wait.shadow && copy_wait_valid;
++  const unsigned copy_idle_before = m_stats->shader_cycle_distro[0];
++  const unsigned wb_phase_before = predict_copy ? m_ldst_unit->writeback_phase() : 0;
++  const int fetched_before = m_last_warp_fetched;
++  if (predict_copy && !stable_copy_wait()) {
++    ++copy_wait.errors;
++    fprintf(stderr, "COPY_WAIT invalid at entry: SM %u cycle %llu\n", m_sid, (unsigned long long)m_gpu->gpu_sim_cycle);
++    std::abort();
++  }
+   if (wait_valid) {
+     if (sm_detail.verify && !stable_scoreboard_wait()) std::abort();
+     // Ordinary writeback keeps the duty-cycle and retired-instruction snapshots.
+@@ -3884,16 +3950,35 @@
+     wait_valid = wait_raw_schedulers && wait_idle_schedulers + wait_raw_schedulers == schedulers.size();
+     if (wait_valid) ++sm_detail.armed;
+   }
++  if (predict_copy) {
++    ++copy_wait.predictions;
++    copy_wait.mixed_cycles += copy_wait_mixed;
++    if (!copy_wait_valid || bp.moved || !stable_copy_wait() ||
++        m_stats->shader_cycle_distro[0] - copy_idle_before != schedulers.size() ||
++        m_ldst_unit->writeback_phase() != wb_phase_before || m_last_warp_fetched != fetched_before) {
++      ++copy_wait.errors;
++      fprintf(stderr, "COPY_WAIT false prediction: SM %u cycle %llu\n", m_sid, (unsigned long long)m_gpu->gpu_sim_cycle);
++      std::abort();
++    }
++  } else if ((copy_wait.fast || copy_wait.shadow) && !(m_gpu->gpu_sim_cycle % 16) &&
++             m_memory_config->hbf_enabled && !m_memory_config->SST_mode &&
++             !Trace::enabled && !m_gpu->get_config().g_power_simulation_enabled &&
++             !std::strcmp(m_config->gpgpu_scheduler_string, "lrr") &&
++             m_stats->shader_cycle_distro[0] - copy_idle_before == schedulers.size()) {
++    copy_wait_valid = stable_copy_wait(&copy_wait_mixed);
++  }
+   record_wait_state();
+ }
+ 
+ // Flushes all content of the cache to memory
+ 
+ void shader_core_ctx::cache_flush() {
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+  m_ldst_unit->flush(); }
+ 
+ void shader_core_ctx::cache_invalidate() {
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+  m_ldst_unit->invalidate(); }
+ 
+@@ -4217,6 +4302,7 @@
+ 
+ void shader_core_ctx::decrement_atomic_count(unsigned wid, unsigned n) {
+   if (wait_valid) ++sm_detail.wakes;
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+   assert(m_warp[wid]->get_n_atomic() >= n);
+   m_warp[wid]->dec_n_atomic(n);
+@@ -4225,6 +4311,7 @@
+ void shader_core_ctx::broadcast_barrier_reduction(unsigned cta_id,
+                                                   unsigned bar_id,
+                                                   warp_set_t warps) {
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+ 
+   for (unsigned i = 0; i < m_config->max_warps_per_shader; i++) {
+@@ -4241,6 +4328,7 @@
+ 
+ void shader_core_ctx::accept_fetch_response(mem_fetch *mf) {
+   if (wait_valid) ++sm_detail.wakes;
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+   mf->set_status(IN_SHADER_FETCHED,
+                  m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+@@ -4253,11 +4341,13 @@
+ 
+ void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
+   if (wait_valid) ++sm_detail.wakes;
++  invalidate_copy_wait();
+   bp_quiet=0; wait_valid = false;
+   m_ldst_unit->fill(mf);
+ }
+ 
+ void shader_core_ctx::store_ack(class mem_fetch *mf) {
++  invalidate_copy_wait();
+   assert(mf->get_type() == WRITE_ACK ||
+          ((m_config->gpgpu_perfect_mem || m_memory_config->SST_mode) &&
+           mf->get_is_write()));

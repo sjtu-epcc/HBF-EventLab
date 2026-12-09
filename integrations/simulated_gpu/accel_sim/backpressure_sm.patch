@@ -1,0 +1,311 @@
+--- a/src/gpgpu-sim/shader.cc
++++ b/src/gpgpu-sim/shader.cc
+@@ -508,7 +508,7 @@
+ 
+ void shader_core_ctx::reinit(unsigned start_thread, unsigned end_thread,
+                              bool reset_not_completed) {
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+ 
+   if (reset_not_completed) {
+     m_not_completed = 0;
+@@ -891,6 +891,21 @@
+   return m_simt_stack[warp_id]->get_active_mask();
+ }
+ 
++
++namespace {
++struct BackpressureRun {
++  bool fast=probe_flag("HBF_BP_FAST");
++  bool moved=false;
++  unsigned long long skipped=0;
++  ~BackpressureRun(){if(fast)fprintf(stderr,"BP_SKIPPED %llu\n",skipped);}
++} bp;
++}
++
++static FILE *bp_trace(const char *stage,unsigned core,unsigned long long t){
++  static FILE *out=std::getenv("HBF_BP_TRANSITIONS")?fopen("transitions.log","w"):nullptr;
++  if(out)fprintf(out,"%s %u %llu ",stage,core,t);
++  return out;
++}
+ void shader_core_ctx::decode() {
+   if (m_inst_fetch_buffer.m_valid) {
+     // decode 1 or 2 instructions and place them into ibuffer
+@@ -922,6 +937,7 @@
+         }
+       }
+     }
++    bp.moved=true;
+     m_inst_fetch_buffer.m_valid = false;
+   }
+ }
+@@ -930,6 +946,7 @@
+   if (!m_inst_fetch_buffer.m_valid) {
+     if (m_L1I->access_ready()) {
+       mem_fetch *mf = m_L1I->next_access();
++    bp.moved=true;
+       m_warp[mf->get_wid()]->clear_imiss_pending();
+       m_inst_fetch_buffer =
+           ifetch_buffer_t(m_warp[mf->get_wid()]->get_pc(),
+@@ -972,6 +989,7 @@
+               did_exit = true;
+             }
+           }
++          if(did_exit)bp.moved=true;
+           if (did_exit) m_warp[warp_id]->set_done_exit();
+           --m_active_warps;
+           assert(m_active_warps >= 0);
+@@ -992,6 +1010,7 @@
+ 
+           // TODO: replace with use of allocator
+           // mem_fetch *mf = m_mem_fetch_allocator->alloc()
++    bp.moved=true;
+           mem_access_t acc(INST_ACC_R, ppc, nbytes, false, m_gpu->gpgpu_ctx);
+           mem_fetch *mf = new mem_fetch(
+               acc, NULL, m_warp[warp_id]->get_streamID(), READ_PACKET_SIZE,
+@@ -1042,6 +1061,7 @@
+                                  const warp_inst_t *next_inst,
+                                  const active_mask_t &active_mask,
+                                  unsigned warp_id, unsigned sch_id) {
++  if(auto *f=bp_trace("issue",m_sid,m_gpu->gpu_sim_cycle))fprintf(f,"%u %llu\n",warp_id,(unsigned long long)next_inst->pc);
+   warp_inst_t **pipe_reg =
+       pipe_reg_set.get_free(m_config->sub_core_model, sch_id);
+   assert(pipe_reg);
+@@ -1134,6 +1154,25 @@
+ extern void eventlab_observe_sm(const gpgpu_sim*,unsigned,unsigned,unsigned long long,bool,bool);
+ // Each issue() invokes all schedulers synchronously on this simulation thread.
+ static thread_local bool observe_sm, any_ready, any_issued;
++
++bool ldst_unit::blocked_load_stable() const {
++  auto &i=*m_dispatch_reg;
++  if(i.empty() || !i.is_load() || !i.space.is_global() || i.isatomic() ||
++     i.accessq_empty() || m_mem_rc!=ICNT_RC_FAIL || m_memory_config->SST_mode ||
++     !m_response_fifo.empty() || m_next_global || !m_next_wb.empty() ||
++     !m_L1C->no_local_work() || !m_L1T->no_local_work() ||
++     (m_L1D && !m_L1D->no_local_work())) return false;
++  for(unsigned s=0;s<m_pipeline_depth;++s)if(!m_pipeline_reg[s]->empty())return false;
++  for(const auto &bank:l1_latency_queue)for(auto *entry:bank)if(entry)return false;
++  return clock_multiplier()==1;
++}
++void ldst_unit::clock_blocked_load(){
++  unsigned n=clock_multiplier();
++  m_stats->gpgpu_n_stall_shd_mem+=n;
++  m_stats->gpu_stall_shd_mem_breakdown[G_MEM_LD][ICNT_RC_FAIL]+=n;
++  advance_idle_cache_clocks();
++  active_lanes_in_pipeline();
++}
+ bool ldst_unit::no_local_work() const {
+   if (!m_dispatch_reg->empty() || !m_response_fifo.empty() || m_next_global ||
+       !m_next_wb.empty() || !m_L1C->no_local_work() || !m_L1T->no_local_work() ||
+@@ -1368,7 +1407,7 @@
+               (*iter)->get_warp_id(), (*iter)->get_dynamic_warp_id());
+           // control hazard
+           warp(warp_id).set_next_pc(pc);
+-          warp(warp_id).ibuffer_flush();
++          bp.moved=true; warp(warp_id).ibuffer_flush();
+         } else {
+           valid_inst = true;
+           if (!m_scoreboard->checkCollision(warp_id, pI)) {
+@@ -1560,7 +1599,7 @@
+             "flush\n",
+             (*iter)->get_warp_id(), (*iter)->get_dynamic_warp_id());
+         warp(warp_id).set_next_pc(pc);
+-        warp(warp_id).ibuffer_flush();
++        bp.moved=true; warp(warp_id).ibuffer_flush();
+       }
+       if (warp_inst_issued) {
+         SCHED_DPRINTF(
+@@ -1876,8 +1915,10 @@
+           (resbus = test_res_bus((*ready_reg)->latency)) != -1) {
+         assert((*ready_reg)->latency < MAX_ALU_LATENCY);
+         m_result_bus[resbus]->set((*ready_reg)->latency);
++        if(auto *f=bp_trace("execute",m_sid,m_gpu->gpu_sim_cycle))fprintf(f,"%u %u\n",n,(*ready_reg)->get_uid());
+         m_fu[n]->issue(issue_inst);
+       } else if (!schedule_wb_now) {
++        if(auto *f=bp_trace("execute",m_sid,m_gpu->gpu_sim_cycle))fprintf(f,"%u %u\n",n,(*ready_reg)->get_uid());
+         m_fu[n]->issue(issue_inst);
+       } else {
+         // stall issue (cannot reserve result bus)
+@@ -2365,6 +2406,7 @@
+             m_mf_allocator->alloc(inst, access,
+                                   m_core->get_gpu()->gpu_sim_cycle +
+                                       m_core->get_gpu()->gpu_tot_sim_cycle);
++    bp.moved=true;
+         m_icnt->push(mf);
+         inst.accessq_pop_back();
+         // inst.clear_active( access.get_warp_mask() );
+@@ -2420,6 +2462,7 @@
+ }
+ 
+ void simd_function_unit::issue(register_set &source_reg) {
++  bp.moved=true;
+   bool partition_issue =
+       m_config->sub_core_model && this->is_issue_partitioned();
+   source_reg.move_out_to(partition_issue, this->get_issue_reg_id(),
+@@ -2609,6 +2652,7 @@
+ }
+ 
+ void pipelined_simd_unit::cycle() {
++  if(bp.fast && !idle_for_wait())bp.moved=true;
+   if (!m_pipeline_reg[0]->empty()) {
+     m_result_port->move_in(m_pipeline_reg[0]);
+     assert(active_insts_in_pipeline > 0);
+@@ -3786,6 +3830,32 @@
+     record_wait_state();
+     return;
+   }
++  const unsigned bp_stalls=m_stats->shader_cycle_distro[2];
++  const bool enabled=bp.fast && m_memory_config->hbf_enabled && !Trace::enabled &&
++    !m_gpu->get_config().g_power_simulation_enabled &&
++    !std::strcmp(m_config->gpgpu_scheduler_string,"lrr");
++  if(enabled && bp_quiet>=32 && bp_uid==m_ldst_unit->blocked_uid() &&
++     bp_remaining==m_ldst_unit->remaining_accesses() && !m_inst_fetch_buffer.m_valid &&
++     m_L1I->no_local_work() && m_ldst_unit->blocked_load_stable()){
++    bool idle=true;
++    for(auto *bus:m_result_bus)idle &= !bus->any();
++    for(auto *u:m_fu)if(u!=m_ldst_unit)idle &= u->idle_for_wait();
++    if(idle && m_ldst_unit->blocked_port_full()){
++      writeback();
++      m_ldst_unit->clock_blocked_load();
++      m_operand_collector.advance_empty(m_config->reg_file_port_throughput);
++      m_stats->shader_cycle_distro[2]+=schedulers.size();
++      Issue_Prio=(Issue_Prio+1)%schedulers.size();
++      for(unsigned i=0;i<m_config->inst_fetch_throughput;++i)m_L1I->cycle();
++      if(get_kernel() && eventlab_reads_observed(m_gpu))
++        eventlab_observe_sm(m_gpu,get_kernel()->get_uid(),get_sid(),
++          m_gpu->gpu_tot_sim_cycle+m_gpu->gpu_sim_cycle,true,false);
++      ++bp.skipped;
++      record_wait_state();
++      return;
++    }
++  }
++  bp.moved=false;
+   // Retry the relatively expensive certificate periodically on the slow path.
+   const bool arm = sm_detail.fast && !(m_gpu->gpu_sim_cycle % 32) && stable_scoreboard_wait();
+   const unsigned old_idle = arm ? m_stats->shader_cycle_distro[0] : 0;
+@@ -3801,6 +3871,13 @@
+       fetch();
+     }
+   }
++  if(enabled){
++    unsigned uid=m_ldst_unit->blocked_uid(), rem=m_ldst_unit->remaining_accesses();
++    bool still=!bp.moved && uid && m_stats->shader_cycle_distro[2]-bp_stalls==schedulers.size()
++        && m_ldst_unit->blocked_load_stable();
++    bp_quiet=still ? (uid==bp_uid && rem==bp_remaining ? bp_quiet+1 : 1) : 0;
++    bp_uid=uid;bp_remaining=rem;
++  }
+   if (arm) {
+     wait_idle_schedulers = m_stats->shader_cycle_distro[0] - old_idle;
+     wait_raw_schedulers = m_stats->shader_cycle_distro[1] - old_raw;
+@@ -3813,11 +3890,11 @@
+ // Flushes all content of the cache to memory
+ 
+ void shader_core_ctx::cache_flush() {
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+  m_ldst_unit->flush(); }
+ 
+ void shader_core_ctx::cache_invalidate() {
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+  m_ldst_unit->invalidate(); }
+ 
+ // modifiers
+@@ -4140,7 +4217,7 @@
+ 
+ void shader_core_ctx::decrement_atomic_count(unsigned wid, unsigned n) {
+   if (wait_valid) ++sm_detail.wakes;
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+   assert(m_warp[wid]->get_n_atomic() >= n);
+   m_warp[wid]->dec_n_atomic(n);
+ }
+@@ -4148,7 +4225,7 @@
+ void shader_core_ctx::broadcast_barrier_reduction(unsigned cta_id,
+                                                   unsigned bar_id,
+                                                   warp_set_t warps) {
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+ 
+   for (unsigned i = 0; i < m_config->max_warps_per_shader; i++) {
+     if (warps.test(i)) {
+@@ -4164,7 +4241,7 @@
+ 
+ void shader_core_ctx::accept_fetch_response(mem_fetch *mf) {
+   if (wait_valid) ++sm_detail.wakes;
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+   mf->set_status(IN_SHADER_FETCHED,
+                  m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+   m_L1I->fill(mf, m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+@@ -4176,7 +4253,7 @@
+ 
+ void shader_core_ctx::accept_ldst_unit_response(mem_fetch *mf) {
+   if (wait_valid) ++sm_detail.wakes;
+-  wait_valid = false;
++  bp_quiet=0; wait_valid = false;
+   m_ldst_unit->fill(mf);
+ }
+ 
+@@ -4433,7 +4510,9 @@
+               m_shader->get_config()->warp_size);  // cu->get_active_count());
+         }
+       }
+-      cu->dispatch();
++      bp.moved=true;
++    if(auto *f=bp_trace("dispatch",m_shader->get_sid(),m_shader->get_gpu()->gpu_sim_cycle))fprintf(f,"%u\n",p);
++    cu->dispatch();
+     }
+   }
+ }
+@@ -4465,6 +4544,7 @@
+           if (cu_set[k].is_free()) {
+             collector_unit_t *cu = &cu_set[k];
+             allocated = cu->allocate(inp.m_in[i], inp.m_out[i]);
++            bp.moved |= allocated;
+             m_arbiter.add_read_requests(cu);
+             break;
+           }
+@@ -4497,6 +4577,7 @@
+     op_t &op = r->second;
+     unsigned cu = op.get_oc_id();
+     unsigned operand = op.get_operand();
++    bp.moved=true;
+     m_cu[cu]->collect_operand(operand);
+     if (m_shader->get_config()->gpgpu_clock_gated_reg_file) {
+       unsigned active_count = 0;
+--- a/src/gpgpu-sim/shader.h
++++ b/src/gpgpu-sim/shader.h
+@@ -1365,6 +1365,13 @@
+ class ldst_unit : public pipelined_simd_unit {
+  public:
+   bool no_local_work() const;
++  unsigned blocked_uid() const {return m_dispatch_reg->empty()?0:m_dispatch_reg->get_uid();}
++  unsigned remaining_accesses() const {return m_dispatch_reg->accessq_count();}
++  bool blocked_load_stable() const;
++  bool blocked_port_full() const {
++    return m_icnt->full(m_dispatch_reg->accessq_back().get_size()+READ_PACKET_SIZE,false);
++  }
++  void clock_blocked_load();
+   void advance_idle_cache_clocks() {
+     for (unsigned sub=0; sub<clock_multiplier(); ++sub) {
+       m_L1T->cycle();
+@@ -2091,6 +2098,7 @@
+  private:
+   bool stable_scoreboard_wait();
+   void record_wait_state() const;
++  unsigned bp_quiet=0, bp_uid=0, bp_remaining=0;
+   bool wait_valid = false;
+   unsigned wait_idle_schedulers = 0, wait_raw_schedulers = 0;
+  public:
+--- a/src/gpgpu-sim/local_interconnect.cc
++++ b/src/gpgpu-sim/local_interconnect.cc
+@@ -425,6 +425,8 @@
+ }
+ 
+ void LocalInterconnect::DisplayStats() const {
++  if (std::getenv("HBF_BP_TRANSITIONS"))
++    fprintf(stderr,"REQ_RAW full=%llu conflicts=%llu\n",(unsigned long long)net[REQ_NET]->in_buffer_full,(unsigned long long)net[REQ_NET]->conflicts);
+   printf("Req_Network_injected_packets_num = %lld\n",
+          net[REQ_NET]->packets_num);
+   printf("Req_Network_cycles = %lld\n", net[REQ_NET]->cycles);

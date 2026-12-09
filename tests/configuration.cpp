@@ -150,7 +150,7 @@ void zeros(){
 }
 void policies(){
     auto config=one_channel();
-    check(config.execution.sense_order==SenseOrder::Accepted,"default preserves accepted order");
+    check(config.execution.sense_order==SenseOrder::ReadyRound,"simulated GPU branch defaults to ready rounds");
     apply_configuration_override(config,"execution.nand_scheduler.sense_order","ready_round");
     check(resolve_configuration(config).values().execution.sense_order==SenseOrder::ReadyRound,"ready round selectable");
     rejects([&]{apply_configuration_override(config,"execution.nand_scheduler.sense_order","invalid");},"sense_order");

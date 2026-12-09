@@ -59,3 +59,9 @@ ctest --test-dir build -C Release -R "^experiment_" --output-on-failure
 公共层测试覆盖配置漂移、重复键、替代几何和资源预算、区间边界、输出、源码哈希及跨实验依赖。CMake 配置测试分别检查 Python 可用、缺失和显式关闭三种路径。各实验集成测试仍运行真实 CLI、验证状态与确定性，并拒绝损坏的观察记录。
 
 manifest 记录公共工具和实验脚本哈希。重构前的结果保留原 manifest；重新分析或绘图应使用新输出副本并记录新代码，不能把旧结果伪装成用新源码生成的结果。
+
+## 模拟 GPU 实验
+
+- [GPU–HBF 延迟验证](simulated_gpu/latency_validation/README.md)记录端到端延迟传递与跨 warp 计算重叠。
+- [独立后端吞吐与峰值内存](simulated_gpu/runtime/README.md#实验-4a独立后端吞吐与峰值内存)测量固定工作集下的主机开销。
+- [Qwen 闭环规模与版本对比](simulated_gpu/runtime/README.md#实验-4bqwen-闭环规模与版本对比)测量 CTA 规模对模拟周期推进速度和墙钟时间的影响。
