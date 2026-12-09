@@ -27,10 +27,12 @@ struct Fixture {
     std::vector<Logged> trace;
     explicit Fixture(ExecutionConfiguration c={},std::uint32_t mocs=256,Tick timeout=Tick{10000000},
                      std::unique_ptr<INandSchedulingPolicy> nand=std::make_unique<FcfsNandPolicy>(),
-                     std::unique_ptr<IUcieArbitrationPolicy> link=std::make_unique<FifoUciePolicy>())
+                     std::unique_ptr<IUcieArbitrationPolicy> link=std::make_unique<FifoUciePolicy>(),
+                     bool trace_enabled=true)
         :device(profile(mocs,timeout),c,events,std::move(nand),std::move(link)) {
         events.set_limits({100000,10000,10000});
-        device.set_trace([this](const auto& e){trace.push_back({e.action,e.at,e.channel,e.identity,e.target});});
+        if(trace_enabled)
+            device.set_trace([this](const auto& e){trace.push_back({e.action,e.at,e.channel,e.identity,e.target});});
     }
     LocalTransaction tx(Op op,LogicalBlockKey b={0,0,0,0},PageId page=0,std::uint32_t slot=0,
                         std::uint32_t bytes=64,std::uint64_t token=17,ReadHint hint=ReadHint::Regular,
@@ -77,6 +79,41 @@ void auto_write_read() {
     const auto r=f.send(f.tx(Op::Read));f.run();check(f.rr(r).data==DataToken{17},"automatic NAND read");
     check(f.device.statistics().programs==1&&f.device.statistics().erases==1&&f.device.statistics().senses==1,"all media driven by Device");
     check(f.device.cache().contains({0,0,0,0,0,0}),"persistent cache survives drain");
+}
+void fifo_response_batching() {
+    for(const auto order:{SenseOrder::Accepted,SenseOrder::ReadyRound}) {
+        ExecutionConfiguration config;
+        config.sense_order=order;
+        const auto run=[&](bool batching,bool trace) {
+            auto c=config;
+            c.batch_fifo_responses=batching;
+            Fixture f(c,256,Tick{10000000},nullptr,nullptr,trace);
+            f.warm({},2);
+            f.warm({0,0,1,0});
+            // Two Banks share one return link. The late reads may hit the cache
+            // while an older accepted read is still waiting for Sense.
+            for(std::uint32_t i=0;i<48;++i)
+                f.send(f.tx(Op::Read,{0,0,i%2,0},i%4==2?1:0,i,64,0,i==47?ReadHint::Batch:ReadHint::Regular));
+            f.events.schedule_at(Tick{f.events.now().value+90000},EventPhase::Arrival,[&] {
+                f.send(f.tx(Op::Read,{},0,63,64,0,ReadHint::Batch));
+            });
+            f.run();
+            std::vector<std::tuple<CommandId,Tick,ReadStatus,std::optional<DataToken>>> deliveries;
+            for(const auto id:f.delivery_order) {
+                const auto& response=f.replies.at(id);
+                if(const auto* read=std::get_if<ReadResponse>(&response.response))
+                    deliveries.emplace_back(id,response.at,read->status,read->data);
+            }
+            return std::pair{deliveries,f.device.fifo_batch_statistics()};
+        };
+        const auto [baseline,off]=run(false,false);
+        const auto [batched,counts]=run(true,false);
+        const auto [traced,trace_counts]=run(true,true);
+        check(baseline.size()==49 && baseline==batched && baseline==traced,
+              "FIFO batches preserve all response identities, payloads, order and delivery ticks");
+        check(!off.batches && counts.batches && counts.saved_boundaries && !trace_counts.batches,
+              "opt-in batching eliminates boundaries and preserves detailed tracing");
+    }
 }
 void split_write() {
     Fixture f;
@@ -525,6 +562,7 @@ void preflight_rx_fit() {
 }
 int main(int argc,char**argv) {
     const std::map<std::string,void(*)()> cases{
+        {"fifo_response_batching",fifo_response_batching},
         {"sense_order_policy",sense_order_policy},{"sense_ready_round",sense_ready_round},{"sense_order_blocked",sense_order_blocked},
         {"ordered_late_error",ordered_late_error},{"rewrite_saved_read",rewrite_saved_read},
         {"retirement_loop",retirement_loop},{"teardown_cache_hit",teardown_cache_hit},

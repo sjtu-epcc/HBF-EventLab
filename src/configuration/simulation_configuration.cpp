@@ -139,6 +139,7 @@ Fields fields(SimulationConfiguration& c) {
     add("execution.read_dispatch.threshold",e.read_dispatch.threshold);
     add("execution.nand_scheduler.sense_order",e.sense_order);
     add("execution.nand_scheduler.policy",e.nand_scheduler);add("execution.ucie_scheduler.policy",e.ucie_scheduler);
+    add("execution.ucie_scheduler.batch_responses",e.batch_fifo_responses);
     add("faults.channel",c.faults.target.channel);add("faults.die",c.faults.target.die);
     add("faults.bank",c.faults.target.bank);add("faults.block",c.faults.target.block);
     add("faults.fail_sequence",c.faults.fail_sequence);add("faults.persistent_page",c.faults.persistent_page);

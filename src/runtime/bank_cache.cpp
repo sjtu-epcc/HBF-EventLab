@@ -15,6 +15,17 @@ bool BankCache::can_fill(BankKey b) const {
     for(const auto& s:it->second) if(!s.filling && !s.references) return true;
     return false;
 }
+std::array<IdleBankCacheSlot,2> BankCache::idle_slots(BankKey b) const {
+    std::array<IdleBankCacheSlot,2> result{};
+    const auto bank=banks_.find(b);
+    if(bank==banks_.end()) return result;
+    for(std::size_t i=0;i<result.size();++i) {
+        const auto& slot=bank->second[i];
+        if(slot.filling || slot.references) throw std::logic_error("cache snapshot requires idle slots");
+        result[i]={slot.tag,slot.age};
+    }
+    return result;
+}
 std::optional<CacheFill> BankCache::begin_fill(PhysicalNandAddress a,const PageData* page) {
     auto& slots=banks_[bank_of(a)]; std::optional<std::uint32_t> victim;
     for(std::uint32_t i=0;i<2;++i) {
@@ -23,11 +34,19 @@ std::optional<CacheFill> BankCache::begin_fill(PhysicalNandAddress a,const PageD
            (s.tag.has_value()==slots[*victim].tag.has_value() && s.age<slots[*victim].age)) victim=i;
     }
     if(!victim) return {};
-    auto& s=slots[*victim]; s.generation=Generation{checked_add(s.generation.value,1)};
+    return fill(a,page,*victim);
+}
+CacheFill BankCache::begin_idle_fill(PhysicalNandAddress a,const PageData& page,std::uint32_t slot) {
+    return fill(a,&page,slot);
+}
+CacheFill BankCache::fill(PhysicalNandAddress a,const PageData* page,std::uint32_t slot) {
+    auto& s=banks_[bank_of(a)].at(slot);
+    if(s.filling || s.references) throw std::logic_error("cannot replace protected cache slot");
+    s.generation=Generation{checked_add(s.generation.value,1)};
     s.tag=a; s.tag->byte_offset=0; s.filling=true; ++filling_; s.fill_valid=page!=nullptr;
     if(page) s.data=*page;
     s.age=checked_add(age_,1); age_=s.age;
-    return CacheFill{bank_of(a),*victim,s.generation};
+    return CacheFill{bank_of(a),slot,s.generation};
 }
 BankCache::Slot& BankCache::get(CacheFill f) {
     auto& s=banks_.at(f.bank).at(f.slot);

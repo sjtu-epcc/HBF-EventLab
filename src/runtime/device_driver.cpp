@@ -231,6 +231,10 @@ bool DeviceDriver::admit(Transaction& t) {
     channels_[ch]->rx.release(cmd.op==Op::Write?cmd.size_bytes:0);
     t.input.data.clear(); t.input.data.shrink_to_fit(); // Assembly/Egress now owns accepted payload.
     t.accepted_sequence=++stats_.accepted; emit("accepted",ch,t.id.value);
+    if(config_.batch_fifo_responses && config_.ucie_scheduler=="fifo") {
+        auto& pending=channels_[ch]->not_in_egress;
+        pending.emplace_hint(pending.end(),t.accepted_sequence);
+    }
     if(statistics_sink_)statistics_sink_->observe(StatAttemptAdvanced{t.id,AttemptMilestone::Accepted,events_.now()});
     if(t.acceptance) {
         const AcceptedNotice notice{t.id,ch,cmd.id,events_.now()};
@@ -512,6 +516,8 @@ void DeviceDriver::queue_responses(ChannelId ch) {
         if(t.wait) {signals_.cancel(*t.wait);t.wait.reset();}
         remove_window(t); clear_read_candidate(t); t.stage=Stage::Egress;
         channel.responses_ready.erase(current);
+        if(config_.batch_fifo_responses && config_.ucie_scheduler=="fifo")
+            channel.not_in_egress.erase(t.accepted_sequence);
         if(config_.ucie_scheduler=="fifo")
             channel.egress_fifo.emplace(t.accepted_sequence,t.id.value);
         else
@@ -523,9 +529,62 @@ void DeviceDriver::queue_responses(ChannelId ch) {
     if(waiting_only_for_space && !channel.responses_ready.empty())
         channel.egress_blocked_at=used();
 }
+bool DeviceDriver::start_fifo_batch(ChannelId ch) {
+    auto& channel = *channels_[ch];
+    auto& queue = channel.egress_fifo;
+    if (trace_ || queue.size() < 2) return false;
+    const auto& link = config_.ucie;
+    const auto service = link.serialization(link.overhead.response_control_bytes + host_unit_bytes);
+    if (link.overhead.response_fixed_latency == Tick{} ||
+        !(link.overhead.response_fixed_latency < service)) return false;
+    const auto& pending = channel.not_in_egress;
+    // Future accepts get higher sequence numbers. An older accepted response
+    // outside Egress could still become ready and win the next arbitration.
+    const auto can_send = [&] {
+        return !queue.empty() && (pending.empty() || queue.top().first < *pending.begin()) &&
+               transactions_.at(queue.top().second).egress_in_path;
+    };
+    if (!can_send()) return false;
+    const auto first = queue.top();
+    queue.pop();
+    if (!can_send()) {
+        queue.push(first);
+        return false;
+    }
+    auto at = events_.now();
+    std::uint64_t count = 0;
+    const auto launch = [&](std::uint64_t id) {
+        auto& t = transactions_.at(id);
+        if (t.stage != Stage::Egress) throw std::logic_error("invalid batched Egress response");
+        t.stage = Stage::ResponseLink;
+        ++channel.response_flights;
+        ++count;
+        at = after(at, service);
+        // Deliver each fragment at its original timestamp and release its
+        // Egress/BankCache ownership through the ordinary completion path.
+        schedule(after(at, link.overhead.response_fixed_latency), EventPhase::Completion,
+                 [this,id] { deliver(id); });
+    };
+    channel.response_busy = true;
+    launch(first.second);
+    do {
+        const auto id = queue.top().second;
+        queue.pop();
+        launch(id);
+    } while (can_send());
+    schedule(at, EventPhase::Completion, [this,ch] {
+        channels_[ch]->response_busy = false;
+        request_pump(ch);
+    });
+    ++fifo_batch_stats_.batches;
+    fifo_batch_stats_.responses += count;
+    fifo_batch_stats_.saved_boundaries += count-1;
+    return true;
+}
 void DeviceDriver::start_response(ChannelId ch) {
     RuntimeScope timing(signals_.runtime_profile(),RuntimeRegion::DeviceResponseLink);
     auto& channel=*channels_[ch]; if(channel.response_busy) return;
+    if(config_.batch_fifo_responses && config_.ucie_scheduler=="fifo" && start_fifo_batch(ch)) return;
     const auto candidate=[this,ch](const Transaction& t) -> TransferCandidateView {
         const auto& cmd=t.input.command;
         const auto payload=cmd.op==Op::Read && reads_.response(ch,cmd.id)->data?host_unit_bytes:0;

@@ -79,6 +79,7 @@ public:
     bool workload_success() const;
     std::string waiting_reason() const;
 private:
+    friend class SimulationSession;
     friend struct HostIndexTestAccess; // Full-scan oracle defined only in tests.
     enum class UnitStage { Queued,Handed,Done,Cancelled };
     enum class RetryKind { None, PendingLimit, Timeout, Order };
