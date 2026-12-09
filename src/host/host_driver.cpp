@@ -129,7 +129,9 @@ void HostDriver::pump(ChannelId ch) {
             break;
         }
         std::optional<SendUnitId> candidate;
-        if(config_.send_policy=="fcfs" && channel.enqueue_order_matches_id) {
+        std::vector<HostSendCandidate> candidates;
+        // Read-order tracing needs every eligible candidate after handoff.
+        if(config_.send_policy=="fcfs" && channel.enqueue_order_matches_id && !read_order_out_) {
             // With monotonic enqueue IDs the first eligible unit also has the
             // earliest enqueue sequence. Delayed releases and retries can
             // break that invariant and use the general policy path below.
@@ -141,7 +143,6 @@ void HostDriver::pump(ChannelId ch) {
                 break;
             }
         } else {
-            std::vector<HostSendCandidate> candidates;
             for(auto uid:channel.queue) {
                 if(profile_)profile_->add(RuntimeCounter::PumpQueueVisits);
                 const auto& u=units_.at(uid);if(tried.count(uid)||!eligible(u))continue;
