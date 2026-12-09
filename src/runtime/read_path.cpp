@@ -58,9 +58,13 @@ ReadPath::Observation ReadPath::observe(const HostCommand& cmd) const {
     if (view.replay==ReplayPhase::Replaying)
         return {true,{ReadStatus::TemporarilyRestricted,ReadRestrictionReason::ReplayInProgress},{}};
     if (!view.current_contents) return {true,{ReadStatus::UnwrittenPage},{}};
-    if (media_.unusable(block_of(capacity_.inspect(cmd.address))))
+    const auto target=capacity_.inspect(cmd.address);
+    if (media_.unusable(block_of(target)))
         return {true,{ReadStatus::TemporarilyRestricted,ReadRestrictionReason::PhysicalRepairRequired},{}};
-    return {};
+    Observation result;
+    result.target=target;
+    if(view.preparation==BlockPreparation::ErasePending) result.erase_pending=logical.block;
+    return result;
 }
 ReadSubmission ReadPath::immediate(const HostCommand& cmd,Observation observation) {
     std::optional<ReadResultLease> data;
@@ -70,6 +74,7 @@ ReadSubmission ReadPath::immediate(const HostCommand& cmd,Observation observatio
     }
     auto& p=accept_parent(cmd);
     p.response=observation.result; p.result=std::move(data);
+    if(response_ready_)response_ready_(cmd.address.channel,cmd.id);
     admission_.notifications().notify(WaitKey::channel_key(WaitReason::ResponseReady,cmd.address.channel));
     return {SubmitResult::Accepted,observation.data?ReadDisposition::Forwarded:ReadDisposition::Error,
         observation.result.status,{},{}};
@@ -85,9 +90,8 @@ ReadSubmission ReadPath::submit(const HostCommand& cmd) {
     if (cmd.size_bytes!=host_unit_bytes) throw std::invalid_argument("read burst unsupported by minimal ReadPath");
     const auto observation=observe(cmd); // includes LIMIT-READ-001 before ANY acceptance side effect
     if (observation.terminal) return immediate(cmd,observation);
-    const auto logical=layout_.logical_view(cmd.address);
-    if (writes_.read_view(logical.block).preparation==BlockPreparation::ErasePending)
-        return deferred_read({WaitKey::block_key(WaitReason::BlockProgress,logical.block)});
+    if (observation.erase_pending)
+        return deferred_read({WaitKey::block_key(WaitReason::BlockProgress,*observation.erase_pending)});
     const auto guard=capacity_.acquire_read(cmd.address);
     if (!guard) return deferred_read({capacity_.zone_wait(cmd.address)});
     auto& p=accept_parent(cmd); p.guard=guard; ++waiting_;
@@ -105,17 +109,23 @@ std::optional<ReadCandidate> ReadPath::candidate(ChannelId ch,CommandId id) cons
     return ReadCandidate{ch,id,it->second.identity};
 }
 ReadProbe ReadPath::probe(ReadCandidate c, bool require_result_space) const {
-    if (!valid(c)) return {ProbeState::Stale,{},{}};
-    const auto& p=parents_.at({c.channel,c.command});
-    if (observe(p.command).terminal) return {ProbeState::Terminal,{},{}};
-    if (!admission_.read_order().head({c.channel,c.command}))
-        return {ProbeState::Blocked,{WaitKey::order(c.channel,*p.command.read_group)},{}};
-    const auto logical=layout_.logical_view(p.command.address);
-    if (writes_.read_view(logical.block).preparation==BlockPreparation::ErasePending)
-        return {ProbeState::Blocked,{WaitKey::block_key(WaitReason::BlockProgress,logical.block)},{}};
-    if (require_result_space && !results_.can_reserve(c.channel))
-        return {ProbeState::Blocked,{result_space(c.channel)},{}};
-    return {ProbeState::Ready,{},capacity_.inspect(p.command.address)};
+    const auto it=parents_.find({c.channel,c.command});
+    if(it==parents_.end() || it->second.identity!=c.identity || it->second.issued || it->second.response)
+        return {ProbeState::Stale,{},{}};
+    const auto& p=it->second;
+    const auto observation=observe(p.command);
+    if (observation.terminal) return {ProbeState::Terminal,{},{}};
+    return probe_nonterminal(p,observation,require_result_space);
+}
+ReadProbe ReadPath::probe_nonterminal(const Parent& p,const Observation& observation,bool require_result_space) const {
+    const auto ch=p.command.address.channel;
+    if (!admission_.read_order().head({ch,p.command.id}))
+        return {ProbeState::Blocked,{WaitKey::order(ch,*p.command.read_group)},{}};
+    if (observation.erase_pending)
+        return {ProbeState::Blocked,{WaitKey::block_key(WaitReason::BlockProgress,*observation.erase_pending)},{}};
+    if (require_result_space && !results_.can_reserve(ch))
+        return {ProbeState::Blocked,{result_space(ch)},{}};
+    return {ProbeState::Ready,{},observation.target};
 }
 void ReadPath::complete(Parent& p,Result result,std::optional<ReadResultLease> data) {
     if ((result.status==ReadStatus::Success)!=data.has_value()) throw std::logic_error("read result owner missing");
@@ -123,30 +133,41 @@ void ReadPath::complete(Parent& p,Result result,std::optional<ReadResultLease> d
     p.response=result; p.result=std::move(data);
     if (!p.issued) --waiting_;
     if (p.guard) { capacity_.release_read(*p.guard); p.guard.reset(); }
+    if(response_ready_)response_ready_(p.command.address.channel,p.command.id);
     admission_.notifications().notify(WaitKey::channel_key(WaitReason::ResponseReady,p.command.address.channel));
 }
 bool ReadPath::resolve_terminal(ReadCandidate c) {
-    const auto state=resolve_terminal_state(c);
-    if(valid(c)) {
-        auto& p=parents_.at({c.channel,c.command});
+    const auto it=parents_.find({c.channel,c.command});
+    if(it==parents_.end() || it->second.identity!=c.identity || it->second.issued || it->second.response)
+        return false;
+    return resolve_terminal_state(c,it->second,observe(it->second.command))==TerminalResolution::Completed;
+}
+ReadProbe ReadPath::probe_for_cache(ReadCandidate c) {
+    const auto it=parents_.find({c.channel,c.command});
+    if(it==parents_.end() || it->second.identity!=c.identity || it->second.issued || it->second.response)
+        return {ProbeState::Stale,{},{}};
+    const auto observation=observe(it->second.command);
+    const auto state=resolve_terminal_state(c,it->second,observation);
+    if(state==TerminalResolution::Completed)return {ProbeState::Stale,{},{}};
+    if(state==TerminalResolution::BlockedOnResult)return {ProbeState::Terminal,{},{}};
+    return probe_nonterminal(it->second,observation,false);
+}
+ReadPath::TerminalResolution ReadPath::resolve_terminal_state(ReadCandidate c,Parent& p,const Observation& o) {
+    const auto finish_check=[&](TerminalResolution state) {
         const bool needs_space=state==TerminalResolution::BlockedOnResult;
         // Also arm when called directly by the driver: a failed reserve must
         // never rely on a later unrelated event to retry.
         if(p.waiting_result_space!=needs_space || !p.wait) {
             p.waiting_result_space=needs_space;arm(c);
         }
-    }
-    return state==TerminalResolution::Completed;
-}
-ReadPath::TerminalResolution ReadPath::resolve_terminal_state(ReadCandidate c) {
-    if (!valid(c)) return TerminalResolution::Stale;
-    auto& p=parents_.at({c.channel,c.command});
-    const auto o=observe(p.command); if (!o.terminal) return TerminalResolution::Nonterminal;
+        return state;
+    };
+    if (!o.terminal) return finish_check(TerminalResolution::Nonterminal);
     std::optional<ReadResultLease> data;
     if (o.data) {
         const auto slot=results_.reserve(c.channel); if (!slot) {
             if(auto* profile=admission_.notifications().runtime_profile())profile->add(RuntimeCounter::ReadResultBlocked);
-            return TerminalResolution::BlockedOnResult;
+            return finish_check(TerminalResolution::BlockedOnResult);
         }
         data.emplace(results_,*slot); data->store(*o.data);
     }

@@ -10,6 +10,7 @@
 #include "hbf_eventlab/policies/execution_policies.hpp"
 #include <variant>
 #include <memory>
+#include <queue>
 
 namespace hbf_eventlab {
 struct DeviceActivity {
@@ -90,7 +91,7 @@ private:
         std::optional<WaitId> wait;
         std::optional<ReadCandidate> read;
         bool observed_order_wait=false;
-        bool released=false,cache_pending=false;
+        bool released=false,cache_pending=false,response_ready=false;
         std::optional<ReadResultLease> cache_result;
         std::optional<PhysicalNandAddress> target;
         std::optional<ReadResultId> egress;
@@ -105,7 +106,18 @@ private:
         std::optional<WaitId> response_wait;
         bool request_busy=false,response_busy=false;
         std::size_t request_flights=0,response_flights=0,feedback=0;
-        std::set<std::uint64_t> transactions; // active directory for this channel, never payload copies
+        // Transaction nodes are stable in the owning map until feedback removes
+        // them. Keep handoff order without another tree lookup on each scan.
+        std::map<std::uint64_t,Transaction*> transactions;
+        // Keep handoff order in each pump phase, as in the active directory.
+        std::map<std::uint64_t,Transaction*> ingress_ready, read_candidates, reads_to_check;
+        std::map<std::uint64_t,Transaction*> responses_ready;
+        std::optional<std::pair<std::size_t,std::size_t>> egress_blocked_at;
+        // The built-in FIFO chooses the earliest accepted response that has
+        // acquired Egress space. A smaller key can become ready later.
+        using EgressKey=std::pair<std::uint64_t,std::uint64_t>;
+        std::priority_queue<EgressKey,std::vector<EgressKey>,std::greater<EgressKey>> egress_fifo;
+        std::map<std::uint64_t,Transaction*> egress_custom;
         std::map<DluKey,std::uint64_t> programs;
         std::map<CandidateId,std::uint64_t> erases;
     };
@@ -113,6 +125,8 @@ private:
     void pump(ChannelId);
     void request_pump(ChannelId);
     void watch_responses(ChannelId);
+    void mark_response_ready(ChannelId,CommandId);
+    void clear_read_candidate(Transaction&);
     void wait(Transaction&,const std::vector<WaitKey>&);
     bool admit(Transaction&);
     void release_batches(ChannelId,const std::vector<DispatchBatch>&);
