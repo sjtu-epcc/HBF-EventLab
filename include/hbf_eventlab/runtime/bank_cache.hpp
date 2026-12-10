@@ -2,14 +2,15 @@
 #include "hbf_eventlab/runtime/device_runtime_state.hpp"
 #include "hbf_eventlab/interfaces/read_result_storage.hpp"
 #include "hbf_eventlab/interfaces/assembly_storage.hpp"
-#include <array>
 #include <map>
+#include <vector>
 
 namespace hbf_eventlab {
 struct CacheFill { BankKey bank; std::uint32_t slot; Generation generation; };
-// Two 4KiB slots per physical Bank. Invalidating a tag never destroys pinned results.
+// 4KiB slots per physical Bank. Invalidating a tag preserves pinned results.
 class BankCache final : public IReadResultStorage {
 public:
+    explicit BankCache(std::uint32_t pages_per_bank=2);
     bool contains(PhysicalNandAddress) const;
     bool can_fill(BankKey) const;
     std::optional<CacheFill> begin_fill(PhysicalNandAddress,const PageData*);
@@ -28,7 +29,7 @@ public:
     DataToken load(ReadResultId) const override;
     void release(ReadResultId) noexcept override;
     std::size_t used_bytes() const override; // physical slot storage, shared by any number of result handles
-    std::size_t capacity_bytes() const override { return banks_.size()*2*dlu_bytes; }
+    std::size_t capacity_bytes() const override { return banks_.size()*pages_per_bank_*dlu_bytes; }
 private:
     struct Slot {
         std::optional<PhysicalNandAddress> tag;
@@ -42,7 +43,8 @@ private:
     Slot& get(CacheFill);
     const Slot& get(CacheFill) const;
     ReadResultLease reference(CacheFill,std::uint32_t);
-    std::map<BankKey,std::array<Slot,2>> banks_;
+    std::uint32_t pages_per_bank_;
+    std::map<BankKey,std::vector<Slot>> banks_;
     std::map<ReadResultId,Ref> refs_;
     std::uint64_t next_=0,age_=0;
     std::size_t protected_=0,filling_=0;

@@ -133,6 +133,7 @@ Fields fields(SimulationConfiguration& c) {
     add("execution.ucie.response_control_bytes",e.ucie.overhead.response_control_bytes);
     add("execution.ucie.request_fixed_latency_ps",e.ucie.overhead.request_fixed_latency);
     add("execution.ucie.response_fixed_latency_ps",e.ucie.overhead.response_fixed_latency);
+    add("execution.bank_cache.pages_per_bank",e.bank_cache_pages_per_bank);
     add("execution.buffers.ingress_entries",e.buffers.ingress.entries);add("execution.buffers.ingress_payload_bytes",e.buffers.ingress.payload_bytes);
     add("execution.buffers.egress_entries",e.buffers.egress.entries);add("execution.buffers.egress_payload_bytes",e.buffers.egress.payload_bytes);
     add("execution.read_dispatch.policy",e.read_dispatch.policy);add("execution.read_dispatch.wait_ps",e.read_dispatch.wait);
@@ -224,7 +225,7 @@ void write_effective_configuration(std::ostream& out,const ResolvedSimulationCon
        <<"# Derived max_ucie_modules = "<<speed.max_modules<<"; max_stack_height = "<<speed.max_stack_height<<"\n"
        <<"# Derived channel_bytes = "<<g.channel_bytes()<<"; total_logical_bytes = "<<checked_mul(g.channel_bytes(),g.host_channels)<<"\n"
        <<"# Derived assembly_payload_bytes_per_channel = "<<checked_mul(c.device.capabilities.max_pending_write_dlus,dlu_bytes)<<"\n"
-       <<"# Fixed bank_operation_slots = 1; cache_pages_per_bank = 2; Core Channel = ideal\n";
+       <<"# Fixed bank_operation_slots = 1; Core Channel = ideal\n";
     std::string section;
     for(const auto& f:fields(c)) {
         const auto dot=f.first.rfind('.');const auto next=f.first.substr(0,dot);
@@ -246,7 +247,8 @@ void write_configuration_summary(std::ostream& out,const ResolvedSimulationConfi
        <<" assembly_timeout="<<d.selected.assembly_timeout.value<<" read_window="<<e.read_dispatch.wait.value
        <<" read_threshold="<<e.read_dispatch.threshold<<" host_policy="<<c.host.send_policy
        <<" nand_policy="<<e.nand_scheduler<<" ucie_policy="<<e.ucie_scheduler
-       <<" sense_order="<<format(e.sense_order)<<"\n"
+       <<" sense_order="<<format(e.sense_order)
+       <<" cache_pages_per_bank="<<e.bank_cache_pages_per_bank<<"\n"
        <<"CONFIG retention_fragments="<<c.host.retained_fragments<<" replay_pass_limit="<<c.host.max_replay_passes
        <<" pending_retries="<<c.host.max_pending_retries<<" timeout_retries="<<c.host.max_timeout_retries
        <<" retry_delay="<<c.host.pending_retry_delay.value<<" max_tick="<<format(c.run.max_tick)

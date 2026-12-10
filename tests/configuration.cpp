@@ -29,12 +29,24 @@ void defaults(){
     check(c.device.selected.zone_size_dlus==8&&c.device.topology.die_to_core_channel==std::vector<std::uint32_t>{0},"automatic values resolved");
     check(c.execution.ucie.effective_gbytes_per_second()==48&&c.device.capabilities.mocs_supported==256,"baseline retained");
     check(r.description().geometry().channel_bytes()==131072,"derived channel capacity");
+    check(c.execution.bank_cache_pages_per_bank==2,"default OCP BankCache capacity");
 }
 void parse_override(){
     auto c=parse("# comment\n[device.capabilities]\nmocs_supported=1024\n[device.selected]\nmocs_selected=512\n[host]\nmax_open_dlus_per_channel=7\n");
     apply_configuration_override(c,"device.selected.mocs_selected","0x100");
     const auto r=resolve_configuration(c);
     check(r.description().configuration().mocs_selected==256&&r.values().host.max_open_dlus_per_channel==7,"explicit override preserves other file values");
+}
+void bank_cache_configuration(){
+    auto c=parse("[execution.bank_cache]\npages_per_bank=4\n");
+    check(resolve_configuration(c).values().execution.bank_cache_pages_per_bank==4,"configured BankCache page count");
+    apply_configuration_override(c,"execution.bank_cache.pages_per_bank","8");
+    std::ostringstream effective;
+    write_effective_configuration(effective,resolve_configuration(c));
+    check(resolve_configuration(parse(effective.str())).values().execution.bank_cache_pages_per_bank==8,
+          "BankCache override survives effective config roundtrip");
+    apply_configuration_override(c,"execution.bank_cache.pages_per_bank","0");
+    rejects([&]{resolve_configuration(c);},"execution.bank_cache.pages_per_bank");
 }
 void parser_errors(){
     for(const auto& text:{"[host\n","[unknown]\n","[host]\nonsense=2\n","host.max_open_dlus_per_channel=2\n[host]\nmax_open_dlus_per_channel=3\n","[host]\nwrite_mode=\"unterminated\n","[host]\nwrite_mode=\"fragment64\" garbage\n","missing equals\n"})
@@ -213,7 +225,7 @@ void default_equivalence(){
 }
 }
 int main(int argc,char**argv){
-    const std::map<std::string,void(*)()> tests={{"defaults",defaults},{"parse_override",parse_override},{"parser_errors",parser_errors},
+    const std::map<std::string,void(*)()> tests={{"defaults",defaults},{"parse_override",parse_override},{"parser_errors",parser_errors},{"bank_cache",bank_cache_configuration},
         {"unknown_fields",unknown_fields},{"numeric",numeric},{"grades",grades},{"grade_limits",grade_limits},{"mocs_ranges",mocs_ranges},
         {"small_read",small_read},{"small_write",small_write},{"small_burst",small_burst},{"capabilities",capabilities},{"geometry",geometry},
         {"topology",topology},{"capacity",capacity},{"buffers",buffers},{"timing",timing},{"zeros",zeros},{"policies",policies},

@@ -141,6 +141,7 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 | `execution.buffers.ingress_payload_bytes` | `16384` | 每 channel RX payload 总预算；须容纳最大声明支持的写事务：write_burst=true 时至少4096B，否则至少64B。 |
 | `execution.buffers.egress_entries` | `8` | 每 channel TX 条目数，正数。 |
 | `execution.buffers.egress_payload_bytes` | `512` | 每 channel TX payload 总预算，至少64B。无 payload 的响应仍占一个条目。 |
+| `execution.bank_cache.pages_per_bank` | `2` | 每个物理 Bank 的 4 KiB Cache 槽数，正整数。默认值对应 OCP HBF 双槽模型。其他值是模拟器研究扩展。通过 INI 的 `[execution.bank_cache]` 或 CLI `--set execution.bank_cache.pages_per_bank=4` 配置。 |
 | `execution.read_dispatch.policy` | `window` | 当前配置入口只提供 window 策略；API 可以注入自定义实现。 |
 | `execution.read_dispatch.wait_ps` | `10000` | 窗口等待时间；0 表示不等待累积。 |
 | `execution.read_dispatch.threshold` | `32` | 等待 Core sense 的窗口成员数触发阈值；0 关闭数量触发，timer 和 Batch 仍可释放。 |

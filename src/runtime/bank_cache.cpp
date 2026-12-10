@@ -5,6 +5,9 @@ bool same_page(PhysicalNandAddress a,PhysicalNandAddress b) {
     return block_of(a)==block_of(b) && a.page==b.page;
 }
 }
+BankCache::BankCache(std::uint32_t pages_per_bank):pages_per_bank_(pages_per_bank) {
+    if(!pages_per_bank_) throw std::invalid_argument("BankCache requires a positive page count");
+}
 bool BankCache::contains(PhysicalNandAddress a) const {
     const auto it=banks_.find(bank_of(a)); if(it==banks_.end()) return false;
     for(const auto& s:it->second) if(!s.filling && s.tag && same_page(*s.tag,a)) return true;
@@ -16,8 +19,9 @@ bool BankCache::can_fill(BankKey b) const {
     return false;
 }
 std::optional<CacheFill> BankCache::begin_fill(PhysicalNandAddress a,const PageData* page) {
-    auto& slots=banks_[bank_of(a)]; std::optional<std::uint32_t> victim;
-    for(std::uint32_t i=0;i<2;++i) {
+    auto& slots=banks_.try_emplace(bank_of(a),pages_per_bank_).first->second;
+    std::optional<std::uint32_t> victim;
+    for(std::uint32_t i=0;i<slots.size();++i) {
         const auto& s=slots[i]; if(s.filling || s.references) continue;
         if(!victim || (!s.tag && slots[*victim].tag) ||
            (s.tag.has_value()==slots[*victim].tag.has_value() && s.age<slots[*victim].age)) victim=i;
@@ -57,7 +61,7 @@ ReadResultLease BankCache::pin_fill(CacheFill f,std::uint32_t offset) {
 }
 std::optional<ReadResultLease> BankCache::pin(PhysicalNandAddress a) {
     auto it=banks_.find(bank_of(a)); if(it==banks_.end()) return {};
-    for(std::uint32_t i=0;i<2;++i) {
+    for(std::uint32_t i=0;i<it->second.size();++i) {
         const auto& s=it->second[i];
         if(!s.filling && s.tag && same_page(*s.tag,a))
             return reference({bank_of(a),i,s.generation},a.byte_offset);

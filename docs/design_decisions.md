@@ -2138,7 +2138,7 @@
 | 规范依据／无直接依据说明 | §5.3.1(7/8) p57。 |
 | 关联要求／条目 | REQ-READDISPATCH；[ADR-D04](#adr-d04)；[ADR-LOOP-R06](#adr-loop-r06)；[ADR-LOOP-W01](#adr-loop-w01) |
 | 选择理由 | 处理入队miss后来变hit的情况，减少重复sense，且先检查Pending/组序而不返回旧cache数据。 |
-| 模型假设／参数依据 | 两槽各4KiB；cache_access默认100ps是模型延迟而非“立即”等于零时间。 |
+| 模型假设／参数依据 | 默认两槽各 4 KiB。`execution.bank_cache.pages_per_bank` 可设为其他正整数用于容量实验，这是模拟器扩展。`cache_access` 默认 100 ps 为模型延迟。 |
 | 实现位置（函数／成员） | [bool BankCache::contains](../src/runtime/bank_cache.cpp#L8)；[bool DeviceDriver::try_cache](../src/runtime/device_driver.cpp#L222)；[if(cache_.contains(*p.target))](../src/runtime/device_driver.cpp#L317) |
 | 验证测试与覆盖 | 立即合法命中、窗口miss变hit、Pending重检不被Cache绕过。<br>[Device：cache_hit](../CMakeLists.txt#L157)；[Device：miss_becomes_hit](../CMakeLists.txt#L158)；[Device：pending_recheck](../CMakeLists.txt#L161) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |

@@ -35,6 +35,7 @@ DeviceDriver::DeviceDriver(StaticDeviceDescription d,ExecutionConfiguration c,Ev
      zones_(description_),replacements_(description_.geometry()),media_(description_.geometry()),
      capacity_(description_,layout_,zones_,replacements_,media_,description_.capacity_policy()),signals_(events_),
      admission_(description_.geometry().host_channels,description_.configuration().mocs_selected,signals_),
+     cache_(config_.bank_cache_pages_per_bank),
      egress_(description_.geometry().host_channels,config_.buffers.egress),
      writes_(description_,layout_,capacity_,media_,events_,admission_),
      reads_(description_,layout_,capacity_,media_,admission_,writes_,egress_),

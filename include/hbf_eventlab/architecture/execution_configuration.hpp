@@ -44,6 +44,9 @@ struct ExecutionConfiguration {
     std::string nand_scheduler="fcfs";
     std::string ucie_scheduler="fifo";
     SenseOrder sense_order=SenseOrder::ReadyRound;
+    // The OCP HBF profile uses two cache pages per Bank. Other counts are
+    // an EventLab research extension outside the spec-defined cache model.
+    std::uint32_t bank_cache_pages_per_bank=2;
     void validate(const StaticDeviceDescription&) const;
 };
 } // namespace hbf_eventlab

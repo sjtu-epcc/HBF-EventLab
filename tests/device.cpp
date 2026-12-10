@@ -307,6 +307,21 @@ void cache_pin_invalidation() {
     cache.finish_fill(*f3);check(r2->load()==DataToken{2},"other saved response unchanged");
     rejects<std::logic_error>([&]{cache.finish_fill(*f1);});
 }
+void cache_capacity_configuration() {
+    for(const auto pages:{1u,2u,4u,8u}) {
+        ExecutionConfiguration config;
+        config.bank_cache_pages_per_bank=pages;
+        Fixture f(config);
+        f.warm({},3);
+        for(const auto page:{0u,1u,2u,0u}) {
+            const auto id=f.send(f.tx(Op::Read,{},page,0,64,0,ReadHint::Batch));
+            f.run();
+            check(f.rr(id).data==DataToken{100+page},"cache capacity preserves read contents");
+        }
+        check(f.device.cache().capacity_bytes()==pages*dlu_bytes,"configured capacity reaches live BankCache");
+        check(f.device.statistics().senses==(pages<3?4u:3u),"same-Bank reuse follows configured capacity");
+    }
+}
 void teardown() {
     EventQueue q;{
         auto d=std::make_unique<DeviceDriver>(profile(),ExecutionConfiguration{},q);
@@ -539,7 +554,7 @@ int main(int argc,char**argv) {
         {"pending_tx_full",pending_tx_full},{"rejected_batch_no_effect",rejected_batch_no_effect},{"ingress_bypass",ingress_bypass},
         {"fault_fanout",fault_fanout},{"replacement_replay",replacement_replay},{"remap_cache",remap_cache},
         {"duplicate_handoff",duplicate_handoff},{"response_feedback",response_feedback},{"configuration",configuration},
-        {"cache_pin_invalidation",cache_pin_invalidation},{"teardown",teardown},{"unsupported",unsupported},
+        {"cache_pin_invalidation",cache_pin_invalidation},{"cache_capacity",cache_capacity_configuration},{"teardown",teardown},{"unsupported",unsupported},
         {"policies",policies},{"invalid_policy",invalid_policy},{"link_latency",link_latency},
         {"pending_recheck",pending_recheck},{"deadline_link_boundary",deadline_link_boundary}};
     try {

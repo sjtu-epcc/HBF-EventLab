@@ -162,7 +162,7 @@ Pending 可见性先于 Cache；缺失片段不能从旧 NAND 或旧 Cache 补�
 
 普通同组读采用组头取数的保守规则；组序按 `(channel, group)` 管理，错误交付也推进组头。同组请求可以访问不同页。设备另检查同 Bank sense 顺序，高优先级受阻不应阻止其他合法 Bank 推进。
 
-每 Bank 两个4KiB Cache槽。sense 前必须有目的槽；未保护槽中优先使用无效槽，再按 LRU 选择。介质完成释放 Bank，但读结果通过 Cache 引用保持到有限 Egress 可接手；TX 拥塞可最终阻止同 Bank 的新 miss。失效标签不能破坏已经确定的受保护结果。
+默认每 Bank 两个 4 KiB Cache 槽。配置 `execution.bank_cache.pages_per_bank` 为其他正整数可实验不同容量，这是 OCP HBF 双槽模型之外的模拟器扩展。sense 前必须有目的槽；未保护槽中优先使用无效槽，再按 LRU 选择。介质完成释放 Bank，但读结果通过 Cache 引用保持到有限 Egress 可接手；TX 拥塞可最终阻止同 Bank 的新 miss。失效标签不能破坏已经确定的受保护结果。
 
 `IReadResultStorage`/`ReadResultLease` 表示有界数据所有权，Parent 只持句柄。普通读在 issue 采样符号内容、finish 固定结果，随后释放逻辑 guard 和物理 lease；响应仍可等待链路。Pending 转发不需要介质 lease。
 
