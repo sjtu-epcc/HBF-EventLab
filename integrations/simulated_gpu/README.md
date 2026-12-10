@@ -44,3 +44,24 @@ for the matching rules.
 The build also applies a CUDA 13 compatibility patch for the upstream
 `cudaDeviceProp::clockRate` assignment, whose field is absent in CUDA 13 headers.
 The patch preserves the legacy assignment for older toolkits.
+
+### GPU address remapping
+
+The EventLab bridge reads `HBF_EVENTLAB_GPU_REMAP` at startup. The shared
+Host interleaver applies the selected mapping to compacted GPU image addresses
+during initialization and demand accesses. GPU MSHR keys retain the original
+addresses. Bit numbers start at zero and refer to the original address.
+
+| Value | Mapping |
+|---|---|
+| `identity` (default) | Standard round-robin placement |
+| `c10` / `c11` | XOR page bit 10 / 11 into page bit 0 |
+| `c10_b11` | XOR page bit 10 into bit 0 and page bit 11 into bit 10 |
+| `channel_xor22` | XOR byte bit 22 into the lowest Channel bit |
+
+Set the stripe size in the backend INI under `address.interleave_bytes`.
+For 16 channels and a 2 KiB stripe, `channel_xor22` implements byte bit
+22 into bit 11. At 4 KiB it is equivalent to `c10`. Sub-page stripes
+support read-only model images initialized with `fragment64` Host writes.
+Initialize complete local pages in each preload batch so assembly can finish.
+The default 4 KiB stripe also supports live GPU writes.

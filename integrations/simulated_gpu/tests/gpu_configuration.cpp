@@ -38,7 +38,29 @@ int main(int argc,char** argv){try{
     }
     c.device.geometry={2,1,2,2,4,1};c.device.selected.zone_size_dlus=0;
     c.device.topology={};c.host.max_resident_fragments=128;
-    if(mode=="mocs") {c.device.selected.mocs_selected=300;rejects([&]{resolve_gpu_backend(c);});}
+    if(mode=="remap") {
+        constexpr std::uint64_t capacity=32ULL<<20;
+        for(auto stripe:{64U,128U,256U,512U,1024U,2048U,4096U}) {
+            for(auto name:{"identity","c10","c11","c10_b11","channel_xor22"}) {
+                const auto mapping=parse_gpu_remap(name);
+                GpuRemappedInterleaver inter(16,capacity/16,stripe,mapping);
+                for(std::uint64_t a=0;a<capacity;a+=64) {
+                    auto p=a/4096;
+                    if(mapping==GpuRemap::C10 || mapping==GpuRemap::C10B11) p^=(a>>22)&1;
+                    if(mapping==GpuRemap::C11) p^=(a>>23)&1;
+                    if(mapping==GpuRemap::C10B11) p^=((a>>23)&1)<<10;
+                    auto byte=p*4096+(a%4096);
+                    if(mapping==GpuRemap::ChannelXor22 && ((a>>22)&1)) byte^=stripe;
+                    auto got=inter.map(GlobalByteAddress{a});
+                    check(got.channel==(byte/stripe)%16 &&
+                          got.local.value==byte/(16*stripe)*stripe+byte%stripe,"GPU remap mismatch");
+                }
+                rejects([&]{inter.map(GlobalByteAddress{capacity});});
+            }
+        }
+        rejects([]{parse_gpu_remap("unknown");});
+    }
+    else if(mode=="mocs") {c.device.selected.mocs_selected=300;rejects([&]{resolve_gpu_backend(c);});}
     else if(mode=="supported") {c.device.capabilities.mocs_supported=256;c.device.selected.mocs_selected=512;rejects([&]{resolve_gpu_backend(c);});}
     else if(mode=="address") {c.address.interleave_bytes=64;rejects([&]{resolve_gpu_backend(c);});c.address.interleave_bytes=4096;c.address.global_base=GlobalByteAddress{4096};rejects([&]{resolve_gpu_backend(c);});}
     else if(mode=="output") {c.output.statistics_json="ignored.json";rejects([&]{resolve_gpu_backend(c);});}

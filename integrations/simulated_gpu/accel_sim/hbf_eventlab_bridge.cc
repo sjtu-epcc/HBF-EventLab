@@ -229,7 +229,10 @@ struct hbf_eventlab_bridge_t::implementation {
                    static_cast<unsigned long long>(image_pages));
       return;
     }
-    backend=std::make_unique<ConfiguredGpuBackend>(std::move(resolved),events);
+    const char* layout=std::getenv("HBF_EVENTLAB_GPU_REMAP");
+    const auto mode=parse_gpu_remap(layout ? layout : "identity");
+    std::fprintf(stderr,"EVENTLAB_GPU_REMAP %s\n",layout ? layout : "identity");
+    backend=std::make_unique<ConfiguredGpuBackend>(std::move(resolved),events,mode);
     device=&backend->device;host=&backend->host;
     const auto& hc=backend->configuration.values().host;
     const bool burst=hc.writes==WriteCommandMode::Burst4096;
@@ -307,14 +310,18 @@ struct hbf_eventlab_bridge_t::implementation {
     for(const auto page:initial_pages) {
       if(page>=c->hbf_size/4096)throw std::invalid_argument("initial image page outside HBF capacity");
       auto& slot=map_page(page);
-      const auto global_slot=slot.address/4096;
-      const auto channel=global_slot%total_channels;
-      const auto local_slot=global_slot/total_channels;
-      const auto block=local_slot/geometry.block_group_dlus();
-      const auto lane=local_slot%geometry.lanes();
-      auto [content,created]=image_block_content.try_emplace({channel,block,lane},0);
-      if(created)content->second=++next_content;
-      slot.content=content->second;
+      if (backend->configuration.values().address.interleave_bytes < 4096) {
+        // Several GPU image pages contribute fragments to a local page.
+        if (!next_content) ++next_content;
+        slot.content=next_content;
+      } else {
+        const auto target=device->layout().logical_view(backend->interleaver.map(GlobalByteAddress{slot.address}));
+        const auto lane=target.block.die*geometry.banks_per_die+target.block.bank;
+        auto [content,created]=image_block_content.try_emplace(
+            {target.block.channel,target.block.block,lane},0);
+        if(created)content->second=++next_content;
+        slot.content=content->second;
+      }
       slot.image=GlobalRequestId{++next_id};
       GpuTraceRequest r;r.source=UINT32_MAX;
       r.request={slot.image,Op::Write,GlobalByteAddress{slot.address},4096,slot.content};
@@ -371,6 +378,8 @@ struct hbf_eventlab_bridge_t::implementation {
       });
       return;
     }
+    if (mf->is_write() && backend->configuration.values().address.interleave_bytes < 4096)
+      throw std::invalid_argument("sub-page GPU stripes support read-only model images");
     auto& slot=map_page(page);
     GpuTraceRequest r;r.source=mf->get_sub_partition_id();
     const GlobalRequestId id=admit(mf);

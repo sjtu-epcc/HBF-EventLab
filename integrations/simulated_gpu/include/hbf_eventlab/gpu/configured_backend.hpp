@@ -1,6 +1,6 @@
 #pragma once
 #include "hbf_eventlab/configuration/simulation_configuration.hpp"
-#include "hbf_eventlab/gpu/page_interleaver.hpp"
+#include "hbf_eventlab/gpu/page_remap.hpp"
 #include <fstream>
 
 namespace hbf_eventlab {
@@ -9,8 +9,10 @@ namespace hbf_eventlab {
 inline ResolvedSimulationConfiguration resolve_gpu_backend(SimulationConfiguration c) {
     auto resolved=resolve_configuration(std::move(c));
     const auto& v=resolved.values();
-    if(v.address.global_base.value || v.address.interleave_bytes!=4096)
-        throw std::invalid_argument("GPU page routing requires address.global_base=0 and interleave_bytes=4096");
+    if (v.address.interleave_bytes & (v.address.interleave_bytes - 1))
+        throw std::invalid_argument("GPU stripe size must be a power of two");
+    if(v.address.global_base.value || (v.address.interleave_bytes<4096 && v.host.writes!=WriteCommandMode::Fragment64))
+        throw std::invalid_argument("GPU page routing requires address.global_base=0 and fragment64 writes for sub-page stripes");
     // These CLI-owned output consumers have not been installed by this adapter.
     // Reject them instead of publishing an effective configuration that is ignored.
     const auto& o=v.output;
@@ -28,13 +30,13 @@ public:
     ResolvedSimulationConfiguration configuration;
     EventQueue& events;
     DeviceDriver device;
-    GpuPageInterleaver interleaver;
+    GpuRemappedInterleaver interleaver;
     HostDriver host;
-    ConfiguredGpuBackend(ResolvedSimulationConfiguration c,EventQueue& e)
+    ConfiguredGpuBackend(ResolvedSimulationConfiguration c,EventQueue& e,GpuRemap mode=GpuRemap::Identity)
         :configuration(std::move(c)),events(e),
          device(configuration.description(),configuration.values().execution,e),
          interleaver(configuration.values().device.geometry.host_channels,
-                     configuration.values().device.geometry.channel_bytes()),
+                     configuration.values().device.geometry.channel_bytes(), configuration.values().address.interleave_bytes,mode),
          host(device,e,interleaver,configuration.values().host) {
         events.set_limits(configuration.values().run.events);
         device.set_program_outcome(make_program_outcome(configuration.values().faults));
@@ -56,4 +58,3 @@ public:
     }
 };
 }
-
