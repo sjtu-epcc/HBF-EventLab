@@ -65,6 +65,22 @@ ctest --test-dir build --output-on-failure
 
 若只进行 C++ 测试，可在 CMake 配置时指定 `-DHBF_EVENTLAB_EXPERIMENT_TESTS=OFF`。其他构建方式和 CLI 选项见[使用说明](docs/usage.md)，已验证环境见[验证文档](docs/verification.md)。
 
+### 模拟 GPU（可选）
+
+`HBF_EVENTLAB_SIMULATED_GPU` 默认是 `OFF`。新建的默认构建不会编译
+`integrations/simulated_gpu/` 下的适配器。需要使用时，在单独的构建目录开启该选项，
+并运行适配器的 CPU 测试。
+
+```sh
+cmake -S . -B build-simgpu -DCMAKE_BUILD_TYPE=Release -DHBF_EVENTLAB_SIMULATED_GPU=ON
+cmake --build build-simgpu --config Release
+ctest --test-dir build-simgpu -C Release -R '^gpu_' --output-on-failure
+```
+
+如果要运行轨迹回放，请按 [Accel-Sim 构建指南](integrations/simulated_gpu/README.md)
+在 Linux 上准备固定版本的模拟器并构建桥接层，再按
+[GPT-2 回放指南](experiments/simulated_gpu/gpt2/README.md) 采集和回放轨迹。
+
 ### 配置与查看结果
 
 Linux 示例：

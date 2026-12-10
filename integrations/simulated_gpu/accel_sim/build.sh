@@ -39,7 +39,7 @@ if [[ ${HBF_BUILD_DEPBAR_FAST:-0} == 1 ]] &&
    ! git -C "$gpu" apply --reverse --check "$copy_patch" 2>/dev/null; then
     git -C "$gpu" apply "$copy_patch"
 fi
-for patch in "$here/warp_observation.patch" "$here/cuda13_compat.patch"; do
+for patch in "$here/warp_observation.patch" "$here/cuda13_compat.patch" "$here/arbiter_fastpath.patch"; do
     if ! git -C "$gpu" apply --reverse --check "$patch" 2>/dev/null; then
         git -C "$gpu" apply --check "$patch"
         git -C "$gpu" apply "$patch"

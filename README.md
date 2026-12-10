@@ -65,6 +65,22 @@ The normal workload should finish with `STOP Completed workload=Success` and exi
 
 For C++-only testing, configure with `-DHBF_EVENTLAB_EXPERIMENT_TESTS=OFF`. See [Usage](docs/usage.md) for alternative build commands and CLI options, and [Verification](docs/verification.md) for tested environments.
 
+### Simulated GPU (optional)
+
+`HBF_EVENTLAB_SIMULATED_GPU` defaults to `OFF`. A fresh default build skips the
+adapter in `integrations/simulated_gpu/`. To build the adapter and run its CPU
+tests, configure a separate build directory with the option enabled.
+
+```sh
+cmake -S . -B build-simgpu -DCMAKE_BUILD_TYPE=Release -DHBF_EVENTLAB_SIMULATED_GPU=ON
+cmake --build build-simgpu --config Release
+ctest --test-dir build-simgpu -C Release -R '^gpu_' --output-on-failure
+```
+
+For trace replay, use the [Accel-Sim build guide](integrations/simulated_gpu/README.md)
+to prepare the pinned simulator and build the bridge on Linux. Then follow the
+[GPT-2 replay guide](experiments/simulated_gpu/gpt2/README.md) for capture and replay commands.
+
 ### Configure and inspect a run
 
 On Linux, run:

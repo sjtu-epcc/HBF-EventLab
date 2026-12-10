@@ -1,0 +1,33 @@
+diff --git a/src/gpgpu-sim/shader.cc b/src/gpgpu-sim/shader.cc
+index 7a4ff37..5eef238 100644
+--- a/src/gpgpu-sim/shader.cc
++++ b/src/gpgpu-sim/shader.cc
+@@ -3701,5 +3701,10 @@ std::list<opndcoll_rfu_t::op_t> opndcoll_rfu_t::arbiter_t::allocate_reads() {
+   int _inputs = m_num_banks;
+   int _outputs = m_num_collectors;
+   int _square = (_inputs > _outputs) ? _inputs : _outputs;
+   assert(_square > 0);
++  if (m_pending_ops == 0) {
++    m_last_cu = (m_last_cu + 1) % m_num_collectors;
++    return result;
++  }
++
+   int _pri = (int)m_last_cu;
+@@ -3771,2 +3776,3 @@ std::list<opndcoll_rfu_t::op_t> opndcoll_rfu_t::arbiter_t::allocate_reads() {
+         m_queue[bank].pop_front();
++        --m_pending_ops;
+       }
+diff --git a/src/gpgpu-sim/shader.h b/src/gpgpu-sim/shader.h
+index 5922d24..8767c73 100644
+--- a/src/gpgpu-sim/shader.h
++++ b/src/gpgpu-sim/shader.h
+@@ -884,2 +884,3 @@ class opndcoll_rfu_t {  // operand collector based register file unit
+           m_queue[bank].push_back(op);
++          ++m_pending_ops;
+         }
+@@ -908,3 +909,4 @@ class opndcoll_rfu_t {  // operand collector based register file unit
+     std::list<op_t> *m_queue;
+-
++    unsigned m_pending_ops = 0;
++
+     unsigned *
