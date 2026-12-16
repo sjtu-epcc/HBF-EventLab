@@ -25,7 +25,7 @@ PhysicalNandAddress page_address(PhysicalBlockKey b) { return {b.channel,b.die,b
 bool DeviceActivity::drained() const {
     return !(unsettled_transfers || ingress || in_flight_requests || outstanding || pending_dlus ||
         bank_operations || waiting_erases || window_reads || queued_reads || egress || in_flight_responses || feedback_events ||
-        pending_fills || protected_cache_slots || filling_cache_slots || scheduled_driver_events || queued_wakeups);
+        pending_fills || raw_reserved || raw_occupied || protected_cache_slots || filling_cache_slots || scheduled_driver_events || queued_wakeups);
 }
 DeviceDriver::DeviceDriver(StaticDeviceDescription d,ExecutionConfiguration c,EventQueue& e,
         std::unique_ptr<INandSchedulingPolicy> nand,std::unique_ptr<IUcieArbitrationPolicy> link,
@@ -307,7 +307,10 @@ bool DeviceDriver::try_cache(Transaction& t) {
     t.target=probe.target;
     bool reserved=false;
     auto result=cache_.pin(*probe.target,&reserved); if(!result) return false;
-    if(reserved) ++stats_.reserved_hits;
+    if(reserved) {
+        ++stats_.reserved_hits;
+        emit("reserved-hit",c.channel,t.id.value,probe.target);
+    }
     observe_served_page(t,*probe.target);
     t.cache_result=std::move(result); t.cache_pending=true;
     channels_[c.channel]->reads_to_check.erase(t.id.value);
@@ -395,7 +398,8 @@ void DeviceDriver::execute_media(ChannelId ch) {
             const auto candidate=writes_.erase_candidate(entry.first);
             if(!candidate) throw std::logic_error("stale erase directory");
             const auto& e=*candidate;
-            if(writes_.probe_erase(e.id).state!=ProbeState::Ready || !runtime_.available(bank_of(e.physical))) continue;
+            if(writes_.probe_erase(e.id).state!=ProbeState::Ready || !runtime_.available(bank_of(e.physical)) ||
+               fills_.count(bank_of(e.physical))) continue;
             const auto sequence=entry.second;
             choices.push_back({{choices.size()+1,sequence,MediaOperationKind::Erase,page_address(e.physical)},{},{},e.id,0});
         }
@@ -405,7 +409,7 @@ void DeviceDriver::execute_media(ChannelId ch) {
             if(!c) {it=programs.erase(it);continue;}
             const auto p=writes_.probe_program(*c);
             const auto a=writes_.program_target(*c);
-            if(p.state==ProbeState::Ready && a && runtime_.available(bank_of(*a)))
+            if(p.state==ProbeState::Ready && a && runtime_.available(bank_of(*a)) && !fills_.count(bank_of(*a)))
                 choices.push_back({{choices.size()+1,it->second,MediaOperationKind::Program,*a},{},c,{},0});
             ++it;
         }
@@ -442,8 +446,7 @@ void DeviceDriver::execute_media(ChannelId ch) {
                 wait(t,{bank_wait(WaitReason::SenseOrder,bank)});
                 continue;
             }
-            if(!runtime_.available(bank)) { wait(t,{bank_wait(WaitReason::Bank,bank)});continue; }
-            if(!cache_.can_fill(bank)) { ++stats_.cache_blocked;wait(t,{bank_wait(WaitReason::CacheSpace,bank)});continue; }
+            if(read_resource_blocked(t,*p.target)) continue;
             choices.push_back({{choices.size()+1,t.accepted_sequence,MediaOperationKind::Read,*p.target},t.read,{},{},t.id.value});
         }
         if(choices.empty()) break;
@@ -490,20 +493,8 @@ void DeviceDriver::execute_media(ChannelId ch) {
                 emit("program-finish",bank.channel,ticket,op.physical); request_pump(bank.channel);
             });
         } else {
-            // Recheck before acquiring a physical lease. No event can intervene here.
-            if(reads_.probe(*choice.read,false).state!=ProbeState::Ready) {
-                runtime_.release(bank,ticket); continue;
-            }
-            const auto operation=reads_.issue_impl(*choice.read,std::nullopt);
+            const auto operation=start_read(*choice.read,bank,ticket);
             if(!operation) {runtime_.release(bank,ticket);continue;}
-            const auto* page=media_.read(operation->physical);
-            const bool evict=config_.cache_allocation==CacheAllocation::EarlyEviction;
-            auto slot=evict ? cache_.begin_fill(operation->physical,page) : cache_.reserve_victim(bank);
-            if(!slot) throw std::logic_error("Cache readiness changed during commit");
-            PendingFill pending{*operation,*slot,nullptr,{},{},false};
-            if(evict) reads_.bind_fill(operation->id,cache_.pin_fill(*slot,operation->physical.byte_offset));
-            else if(page) pending.snapshot=std::make_unique<PageData>(*page);
-            fills_[bank].emplace(ticket,std::move(pending));
             auto& tx=transactions_.at(choice.transaction); remove_window(tx); clear_read_candidate(tx); notify_sense_order(tx);
             if(statistics_sink_)statistics_sink_->observe(StatBankOperationStarted{ticket,MediaOperationKind::Read,operation->physical,events_.now()});
             observe_served_page(tx,operation->physical);
@@ -629,7 +620,13 @@ void DeviceDriver::deliver(std::uint64_t id) {
 DeviceActivity DeviceDriver::activity() const {
     DeviceActivity a;
     a.unsettled_transfers=transactions_.size(); a.outstanding=admission_.total_outstanding();
-    for(const auto& bank:fills_) a.pending_fills+=bank.second.size();
+    for(const auto& bank:fills_) {
+        a.pending_fills+=bank.second.size();
+        if(config_.raw_pages_per_bank) {
+            a.raw_reserved+=bank.second.size();
+            for(const auto& e:bank.second) a.raw_occupied+=e.second.sensed;
+        }
+    }
     a.protected_cache_slots=cache_.protected_slots(); a.filling_cache_slots=cache_.filling_slots();
     a.scheduled_driver_events=events_owned_.size(); a.queued_wakeups=signals_.queued_wakeups();
     a.bank_operations=runtime_.active(); a.waiting_erases=writes_.waiting_erases(); a.queued_reads=reads_.waiting();

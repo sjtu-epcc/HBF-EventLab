@@ -35,7 +35,8 @@ struct ReadDispatchConfiguration {
     Tick wait{10000}; // 0 releases without an accumulation delay
     std::size_t threshold=32; // 0 disables count trigger; timer/Batch remain active
 };
-enum class CacheAllocation { EarlyEviction, EarlyReservation };
+enum class CacheAllocation { EarlyEviction, EarlyReservation, LateAllocation };
+enum class BankRelease { FillComplete, RawBufferHandoff };
 enum class SenseOrder { Accepted, ReadyRound };
 struct ExecutionConfiguration {
     MediaTimingConfiguration media_timing;
@@ -49,6 +50,13 @@ struct ExecutionConfiguration {
     // an EventLab research extension outside the spec-defined cache model.
     std::uint32_t bank_cache_pages_per_bank=2;
     CacheAllocation cache_allocation=CacheAllocation::EarlyEviction;
+    // Raw capacity is reserved before sense. Zero retains the result at the Bank.
+    std::uint32_t raw_pages_per_bank=0;
+    BankRelease bank_release=BankRelease::FillComplete;
+    Tick read_transfer{0}; // additional fixed delay from NAND completion to data ready
+    bool separate_read_stages() const {
+        return cache_allocation!=CacheAllocation::EarlyEviction || read_transfer.value || raw_pages_per_bank;
+    }
     void validate(const StaticDeviceDescription&) const;
 };
 } // namespace hbf_eventlab

@@ -49,6 +49,24 @@ void bank_cache_configuration(){
     check(resolve_configuration(parse(effective.str())).values().execution.bank_cache_pages_per_bank==8,
           "BankCache override survives effective config roundtrip");
     check(parse(effective.str()).execution.cache_allocation==CacheAllocation::EarlyReservation,"allocation roundtrip");
+    check(!c.execution.raw_pages_per_bank && !c.execution.read_transfer.value &&
+          c.execution.bank_release==BankRelease::FillComplete,"reference read pipeline");
+    auto piped=c;
+    apply_configuration_override(piped,"execution.bank_cache.allocation","late_allocation");
+    rejects([&]{resolve_configuration(piped);},"raw_buffer.pages_per_bank");
+    auto bad=c;
+    apply_configuration_override(bad,"execution.read_pipeline.bank_release","raw_buffer_handoff");
+    rejects([&]{resolve_configuration(bad);},"raw_buffer.pages_per_bank");
+    rejects([&]{apply_configuration_override(bad,"execution.read_pipeline.bank_release","unknown");},"bank_release");
+    rejects([&]{apply_configuration_override(bad,"execution.read_pipeline.transfer_ps","-1");},"transfer_ps");
+    apply_configuration_override(piped,"execution.raw_buffer.pages_per_bank","2");
+    apply_configuration_override(piped,"execution.read_pipeline.bank_release","raw_buffer_handoff");
+    apply_configuration_override(piped,"execution.read_pipeline.transfer_ps","123");
+    std::ostringstream out;
+    write_effective_configuration(out,resolve_configuration(piped));
+    const auto result=parse(out.str()).execution;
+    check(result.cache_allocation==CacheAllocation::LateAllocation && result.raw_pages_per_bank==2 &&
+          result.bank_release==BankRelease::RawBufferHandoff && result.read_transfer==Tick{123},"pipeline roundtrip");
     apply_configuration_override(c,"execution.bank_cache.pages_per_bank","0");
     rejects([&]{resolve_configuration(c);},"execution.bank_cache.pages_per_bank");
 }

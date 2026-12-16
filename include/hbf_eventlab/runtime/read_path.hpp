@@ -85,6 +85,7 @@ private:
     };
     std::optional<ReadOperation> issue_impl(ReadCandidate,std::optional<ReadResultLease>);
     // Only the driver may defer result binding. It owns a bounded destination.
+    std::optional<ReadOperation> issue_deferred(ReadCandidate);
     void bind_fill(ReadOperationId,ReadResultLease);
     Observation observe(const HostCommand&) const;
     Parent& accept_parent(const HostCommand&);

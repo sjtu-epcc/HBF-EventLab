@@ -340,6 +340,23 @@ void victim_visibility() {
         check(f.device.statistics().fill_waits==0,"short hit drained before overwrite");
     }
 }
+void victim_recency() {
+    for(auto mode:{CacheAllocation::EarlyEviction,CacheAllocation::EarlyReservation}) {
+        ExecutionConfiguration c;
+        c.cache_allocation=mode;
+        c.read_dispatch.wait=Tick{0};
+        Fixture f(c);
+        f.warm({},4);
+        for(auto page:{0u,1u}) { f.send(f.tx(Op::Read,{},page)); f.run(); }
+        f.send(f.tx(Op::Read,{},2)); // A is selected for replacement by C.
+        f.send(f.tx(Op::Read,{},1)); // B is reused after C was selected.
+        f.run();
+        f.send(f.tx(Op::Read,{},3)); f.run();
+        check(!f.device.statistics().reserved_hits,"no access to the old victim");
+        check(f.device.cache().contains({0,0,0,0,1,0}) && !f.device.cache().contains({0,0,0,0,2,0}),
+              "delayed installation must not promote C above B");
+    }
+}
 void victim_handoff() {
     ExecutionConfiguration c;
     c.cache_allocation=CacheAllocation::EarlyReservation;
@@ -363,6 +380,125 @@ void victim_handoff() {
     check(f.moment("egress-ready")==f.moment("cache-fill"),"retry at Egress handoff");
     check(f.rr(hit).data==DataToken{100} && f.rr(miss).data==DataToken{102} &&
           f.rr(later).data==DataToken{100},"preserve protected old results");
+}
+ExecutionConfiguration pipelined() {
+    ExecutionConfiguration c;
+    c.cache_allocation=CacheAllocation::LateAllocation;
+    c.raw_pages_per_bank=2;
+    c.bank_release=BankRelease::RawBufferHandoff;
+    c.read_dispatch.wait=Tick{0};
+    c.read_transfer=Tick{150000};
+    return c;
+}
+void late_victim() {
+    for(auto mode:{CacheAllocation::LateAllocation,CacheAllocation::EarlyReservation}) {
+        auto c=pipelined(); c.cache_allocation=mode;
+        Fixture f(c);
+        f.warm({},3);
+        for(auto page:{0u,1u}) { f.send(f.tx(Op::Read,{},page)); f.run(); }
+        f.trace.clear();
+        f.send(f.tx(Op::Read,{},2));
+        f.send(f.tx(Op::Read)); // refresh page 0 after the initial selection
+        f.run();
+        const bool late=mode==CacheAllocation::LateAllocation;
+        check(f.device.cache().contains({0,0,0,0,0,0})==late,"late choice uses refreshed LRU");
+        check(f.device.cache().contains({0,0,0,0,1,0})!=late,"early reservation never retargets");
+        check(f.moment("data-ready").value-f.moment("sense-finish").value==150000 &&
+              f.moment("cache-fill")==f.moment("data-ready"),"separate sense and data boundaries");
+    }
+}
+void raw_overlap() {
+    for(auto release:{BankRelease::RawBufferHandoff,BankRelease::FillComplete})
+    for(auto depth:{1u,2u}) {
+        auto c=pipelined(); c.bank_release=release; c.raw_pages_per_bank=depth;
+        Fixture f(c); f.warm({},3); f.trace.clear();
+        for(auto page:{0u,1u,2u}) f.send(f.tx(Op::Read,{},page));
+        f.run();
+        std::vector<Tick> start;
+        for(const auto& e:f.trace) if(e.action=="sense-issue") start.push_back(e.at);
+        const bool overlap=depth==2 && release==BankRelease::RawBufferHandoff;
+        check(start.size()==3 && start[1].value-start[0].value==(overlap?100000u:250000u),
+              "only handoff with two reservations overlaps transfer");
+        check(!overlap || start[2]==f.moment("cache-fill"),"full Raw Buffer wakes exactly on fill");
+        const auto& s=f.device.statistics();
+        check(s.peak_raw_reserved_per_bank==(overlap?2u:1u) && s.sense_completions==3 &&
+              s.data_ready==3 && s.fills_completed==3,"bounded and balanced pipeline");
+        check((s.raw_full_checks>0)==(release==BankRelease::RawBufferHandoff),"Raw backpressure separated from Bank busy");
+    }
+}
+void raw_duplicate() {
+    auto c=pipelined(); c.read_transfer=Tick{50000};
+    Fixture f(c); f.warm({},2); f.trace.clear();
+    f.send(f.tx(Op::Read));
+    f.send(f.tx(Op::Read,{},1));
+    auto duplicate=f.send(f.tx(Op::Read,{},0,3));
+    f.run();
+    check(f.device.statistics().senses==2 && f.device.statistics().cache_hits==1,"coincident miss rechecks on fill");
+    check(f.moment("cache-hit")==f.moment("cache-fill") && f.rr(duplicate).data==DataToken{100},
+          "duplicate wakes even while the second sense holds the Bank");
+}
+void raw_pressure() {
+    auto c=pipelined(); c.bank_cache_pages_per_bank=1; c.media_timing.cache_access=Tick{600000};
+    Fixture f(c); f.warm({},3);
+    f.send(f.tx(Op::Read)); f.run(); f.trace.clear();
+    auto hit=f.send(f.tx(Op::Read));
+    auto first=f.send(f.tx(Op::Read,{},1));
+    auto second=f.send(f.tx(Op::Read,{},2));
+    while(f.count("fill-wait")<2) check(f.events.run_next(),"both transfers reach pinned slot");
+    auto a=f.device.activity();
+    check(a.bank_operations==0 && a.raw_reserved==2 && a.raw_occupied==2 && !a.drained(),
+          "released Bank does not imply drain");
+    f.run();
+    check(f.device.statistics().fill_waits==2 && f.device.statistics().fill_wait_ps>0,"no retry double counting");
+    check(f.rr(hit).data==DataToken{100} && f.rr(first).data==DataToken{101} &&
+          f.rr(second).data==DataToken{102},"each result has protected storage");
+}
+void raw_remap() {
+    Fixture f(pipelined());
+    f.warm({1,0,0,0}); f.trace.clear();
+    auto r=f.send(f.tx(Op::Read,{1,0,0,0}));
+    while(!f.count("sense-finish")) check(f.events.run_next(),"reach Raw handoff");
+    check(!f.device.cache().contains({1,0,0,0,0,0}),"no early visibility");
+    f.device.declare_discardable(0,0); f.device.declare_discardable(0,1);
+    check(f.device.quiesce_pair(0,0,1) && f.device.commit_swap(0,0,1)==RemapResult::Applied,"other channel remap");
+    f.run();
+    check(f.rr(r).data==DataToken{100} && !f.device.cache().contains({1,0,0,0,0,0}),
+          "global invalidation preserves in-flight bytes without resurrecting tags");
+}
+void raw_modes() {
+    for(auto mode:{CacheAllocation::EarlyEviction,CacheAllocation::EarlyReservation,CacheAllocation::LateAllocation})
+    for(auto delay:{0u,100000u})
+    for(auto depth:{0u,1u,2u})
+    for(auto release:{BankRelease::FillComplete,BankRelease::RawBufferHandoff}) {
+        if(!depth && (release==BankRelease::RawBufferHandoff || mode==CacheAllocation::LateAllocation)) continue;
+        auto c=pipelined(); c.cache_allocation=mode; c.raw_pages_per_bank=depth;
+        c.bank_release=release; c.read_transfer=Tick{delay}; c.buffers.egress={1,64};
+        Fixture f(c); f.warm({},3); f.warm({0,0,1,0}); f.trace.clear();
+        auto a=f.send(f.tx(Op::Read,{},0,0,64,0,ReadHint::Batch,7));
+        auto b=f.send(f.tx(Op::Read,{},1,0,64,0,ReadHint::Batch,7));
+        f.send(f.tx(Op::Read,{0,0,1,0}));
+        for(unsigned i=0;i<20;++i) f.send(f.tx(Op::Read,{},i%3,i));
+        f.run();
+        check(f.rr(a).data==DataToken{100} && f.rr(b).data==DataToken{101} &&
+              f.replies.at(a).at<f.replies.at(b).at,"ordered group survives pipeline");
+        check(f.device.statistics().senses==f.device.statistics().fills_completed,"all fills settle");
+        bool other_bank=false;
+        for(const auto& e:f.trace) if(e.action=="sense-issue" && e.target->bank==1)
+            other_bank=e.at<f.moment("sense-finish");
+        check(other_bank,"unrelated Bank proceeds concurrently");
+    }
+}
+void raw_rewrite() {
+    auto c=pipelined();
+    Fixture f(c); f.warm(); f.trace.clear();
+    auto read=f.send(f.tx(Op::Read));
+    auto write=f.write({},0,900);
+    f.run();
+    check(f.moment("sense-finish")<f.moment("cache-fill") &&
+          !(f.moment("accepted",write.value)<f.moment("cache-fill")),"logical guard spans transfer");
+    check(f.rr(read).data==DataToken{100} && f.wr(write).status==WriteStatus::Success,"prior read preserved");
+    auto later=f.send(f.tx(Op::Read)); f.run();
+    check(f.rr(later).data==DataToken{900},"no stale data after rewrite");
 }
 void teardown() {
     EventQueue q;{
@@ -597,7 +733,9 @@ int main(int argc,char**argv) {
         {"fault_fanout",fault_fanout},{"replacement_replay",replacement_replay},{"remap_cache",remap_cache},
         {"duplicate_handoff",duplicate_handoff},{"response_feedback",response_feedback},{"configuration",configuration},
         {"cache_pin_invalidation",cache_pin_invalidation},{"cache_capacity",cache_capacity_configuration},
-        {"victim_visibility",victim_visibility},{"victim_handoff",victim_handoff},{"teardown",teardown},{"unsupported",unsupported},
+        {"victim_visibility",victim_visibility},{"victim_handoff",victim_handoff},{"victim_recency",victim_recency},
+        {"late_victim",late_victim},{"raw_overlap",raw_overlap},{"raw_duplicate",raw_duplicate},
+        {"raw_pressure",raw_pressure},{"raw_remap",raw_remap},{"raw_modes",raw_modes},{"raw_rewrite",raw_rewrite},{"teardown",teardown},{"unsupported",unsupported},
         {"policies",policies},{"invalid_policy",invalid_policy},{"link_latency",link_latency},
         {"pending_recheck",pending_recheck},{"deadline_link_boundary",deadline_link_boundary}};
     try {

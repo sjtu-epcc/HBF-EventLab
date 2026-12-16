@@ -17,14 +17,16 @@ struct DeviceActivity {
     std::size_t unsettled_transfers=0, ingress=0, in_flight_requests=0, outstanding=0,
                 pending_dlus=0, bank_operations=0, waiting_erases=0, window_reads=0,
                 queued_reads=0, egress=0, in_flight_responses=0, feedback_events=0,
-                pending_fills=0, protected_cache_slots=0, filling_cache_slots=0, scheduled_driver_events=0, queued_wakeups=0;
+                protected_cache_slots=0, filling_cache_slots=0, scheduled_driver_events=0, queued_wakeups=0,
+                pending_fills=0, raw_reserved=0, raw_occupied=0;
     bool drained() const;
 };
 struct DeviceStatistics {
     std::uint64_t handoffs=0, request_transfers=0, accepted=0, delivered=0,
                   senses=0, cache_hits=0, programs=0, erases=0, window_batches=0,
                   cache_blocked=0, ingress_attempts=0, reserved_hits=0,
-                  fill_waits=0, fill_wait_ps=0, fills_completed=0;
+                  fill_waits=0, fill_wait_ps=0, fills_completed=0, raw_full_checks=0,
+                  peak_raw_reserved_per_bank=0, sense_completions=0, data_ready=0;
 };
 struct DeviceTrace {
     const char* action;
@@ -101,13 +103,18 @@ private:
     };
     struct PendingFill {
         ReadOperation operation;
-        CacheFill slot;
+        std::optional<CacheFill> slot;
         std::unique_ptr<PageData> snapshot;
         std::optional<Tick> blocked_at;
         std::optional<WaitId> wait;
         bool invalidated=false;
+        bool sensed=false;
     };
     std::map<BankKey,std::map<std::uint64_t,PendingFill>> fills_;
+    bool read_resource_blocked(Transaction&,PhysicalNandAddress);
+    std::optional<ReadOperation> start_read(ReadCandidate,BankKey,std::uint64_t);
+    void release_read_bank(BankKey,std::uint64_t);
+    void data_ready(BankKey,std::uint64_t);
     void sense_done(BankKey,std::uint64_t);
     void try_fill(BankKey,std::uint64_t);
     struct Channel {

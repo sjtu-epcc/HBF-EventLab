@@ -141,7 +141,10 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 | `execution.buffers.ingress_payload_bytes` | `16384` | 每 channel RX payload 总预算；须容纳最大声明支持的写事务：write_burst=true 时至少4096B，否则至少64B。 |
 | `execution.buffers.egress_entries` | `8` | 每 channel TX 条目数，正数。 |
 | `execution.buffers.egress_payload_bytes` | `512` | 每 channel TX payload 总预算，至少64B。无 payload 的响应仍占一个条目。 |
-| `execution.bank_cache.allocation` | `early_eviction` | 默认在 Sense 开始时选择槽并使旧页失效。`early_reservation` 只预留槽，Sense 完成时停止旧页命中，旧结果交接后才覆盖。两者均优先无效槽，再按 LRU 选无引用槽。 |
+| `execution.bank_cache.allocation` | `early_eviction` | 默认在 Sense 开始时选择槽并使旧页失效。`early_reservation` 只预留槽，Sense 完成时停止旧页命中，旧结果交接后才覆盖。`late_allocation` 在数据就绪时才选槽，要求 Raw Buffer 大于零。三者均优先无效槽，再按 LRU 选无引用且未预留的槽。 |
+| `execution.raw_buffer.pages_per_bank` | `0` | 每个物理 Bank 的独立中间页容量，单位为 4 KiB 页。0 表示由 Bank 保持到填充完成。正数时在 Sense 发射前预订，填充完成归还。 |
+| `execution.read_pipeline.bank_release` | `fill_complete` | 在填充完成时释放 Bank。`raw_buffer_handoff` 在 Sense 完成并移交 Raw Buffer 时释放，要求正容量。同 Bank 的 program/erase 仍等全部填充结束。 |
+| `execution.read_pipeline.transfer_ps` | `0` | 非负。Sense 完成到数据可填充的额外固定时延（ps）。独立于命中时延和等待槽位的时间，未模拟共享链路排队。 |
 | `execution.bank_cache.pages_per_bank` | `2` | 每个物理 Bank 的 4 KiB Cache 槽数，正整数。默认值对应 OCP HBF 双槽模型。其他值是模拟器研究扩展。通过 INI 的 `[execution.bank_cache]` 或 CLI `--set execution.bank_cache.pages_per_bank=4` 配置。 |
 | `execution.read_dispatch.policy` | `window` | 当前配置入口只提供 window 策略；API 可以注入自定义实现。 |
 | `execution.read_dispatch.wait_ps` | `10000` | 窗口等待时间；0 表示不等待累积。 |
@@ -153,6 +156,25 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 窗口阈值高于 MOCS 不会被当作非法配置：timer／Batch 仍能推进。条目预算、payload 预算和链路服务字节分别计费，不能当作同一个硬件内存数值。
 
 参数与策略在同一小节中指定。不支持的策略或字段明确报错，不回退为默认实现。自定义 C++ 策略由调用方负责记录其类型与参数；Device 配置视图会将相应选择标为 `custom`，这不表示窗口默认数值已应用于自定义对象。有效配置导出只描述本统一入口实际装配的内建策略。
+
+### 读通路参考配置
+
+旧 INI 省略以上四项即保留既有时序。以下是只覆盖读通路的配置片段，数值用于验证重叠，不代表实测器件。将内容写入对应节，避免重复定义键。
+
+```ini
+[execution.bank_cache]
+pages_per_bank=2
+allocation=late_allocation
+
+[execution.raw_buffer]
+pages_per_bank=2
+
+[execution.read_pipeline]
+bank_release=raw_buffer_handoff
+transfer_ps=150000
+```
+
+可固定容量与延迟，单独把 `bank_release` 改为 `fill_complete`。若只比较旧页可见期，保留其他默认值并切换 `allocation` 为 `early_reservation`。配置、CLI 覆盖与有效配置导出使用相同键。详见[读通路](architecture.md#read-pipeline)。
 
 ## faults：故障输入
 

@@ -152,7 +152,7 @@ ReadPath::submit
          └─ 需要sense → 进入每channel窗口
               → Batch / 阈值 / 主动timer释放调度资格
               → 重查Pending、限制、组序、映射、Cache和资源
-              → 实际issue与完成
+              → Sense 发射 → Sense 完成 → 数据就绪 → Cache 填充完成
     → Cache结果移交有限Egress → 响应传输 → 交付
 ```
 
@@ -162,7 +162,19 @@ Pending 可见性先于 Cache；缺失片段不能从旧 NAND 或旧 Cache 补�
 
 普通同组读采用组头取数的保守规则；组序按 `(channel, group)` 管理，错误交付也推进组头。同组请求可以访问不同页。设备另检查同 Bank sense 顺序，高优先级受阻不应阻止其他合法 Bank 推进。
 
-默认每 Bank 两个 4 KiB Cache 槽。配置 `execution.bank_cache.pages_per_bank` 为其他正整数可实验不同容量，这是 OCP HBF 双槽模型之外的模拟器扩展。Sense 发射时选择目的槽，优先无效槽，再按 LRU 选未保护的槽。默认立即驱逐旧页。`early_reservation` 在 Sense 期间允许旧页命中，Sense 完成后关闭旧标签，等最后一个旧引用交接后才能覆盖。填充完成释放 Bank，但读结果通过 Cache 引用保持到有限 Egress 可接手；TX 拥塞可最终阻止同 Bank 的新 miss。失效标签不能破坏已经确定的受保护结果。
+<a id="read-pipeline"></a>
+
+### Sense、数据就绪与填充
+
+默认每 Bank 两个 4 KiB Cache 槽。配置 `execution.bank_cache.pages_per_bank` 为其他正整数可实验不同容量，这是 OCP HBF 双槽模型之外的模拟器扩展。选择目的槽时优先无效槽，再按 LRU 选未保护、未预留的槽。默认在 Sense 发射时选槽并立即驱逐旧页。`early_reservation` 在 Sense 期间允许旧页命中，Sense 完成后关闭旧标签，等最后一个旧引用交接后才能覆盖。`late_allocation` 将选槽推迟到数据就绪，期间的命中会更新 LRU。新页按选槽时刻记录访问次序，安装动作与旧页命中不提升新页。无可用槽时，填充等待 Cache 通知并重新检查。填充后，Cache 引用保护读结果直至有限 Egress 接手。
+
+[读流水实现](../src/runtime/read_pipeline.cpp)采用以下边界。
+
+- 发射时采样符号内容并持有地址租约。启用 Raw Buffer 后，每次 Sense 预订一个条目，Sense 完成起占用该条目，填充完成归还。预订总数包含已占用条目。禁用时 Bank 自身保持一份在途结果。
+- 默认在填充完成时释放 Bank。选择提前移交后，Bank 在 Sense 完成时可服务另一页，但仍需满足保序和资源条件。同页未完成的填充触发重新查 Cache，不能为同一物理页并发发出重复 Sense。同 Bank 的擦除与编程须等在途填充全部结束。
+- 数据就绪时间为 Sense 完成时刻加 `transfer_ps`。零延迟直接在当前回调推进。提交填充后才使新页可命中，并结束对应逻辑读与物理租约。无共享传输带宽、ECC 或 SRAM 端口建模。
+- `StatBankOperationFinished` 记录 Bank 释放。非默认流水通过 `DeviceTrace` 按 ticket 观察 `sense-finish`、`data-ready`、可选的 `fill-wait` 与 `cache-fill`。默认配置保留原有事件序列。`DeviceStatistics` 提供预留命中、等待填充次数及累计等待 ps、每 Bank 最大预订数等。Raw 满检查次数可能重复计入同一候选。
+- 模拟 GPU 的 `HBF_EVENTLAB_READ_OBSERVATIONS` 在启用分阶段读通路时也输出以上边界。记录依次为动作、Tick、Bank 操作 ticket、Channel、Die、Bank、Block 和 Page。额外的 `reserved-hit` 使用读请求的 attempt ID 代替 ticket，便于关联旧页读取。
 
 `IReadResultStorage`/`ReadResultLease` 表示有界数据所有权，Parent 只持句柄。普通读在 issue 采样符号内容、finish 固定结果，随后释放逻辑 guard 和物理 lease；响应仍可等待链路。Pending 转发不需要介质 lease。
 

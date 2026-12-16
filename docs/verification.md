@@ -40,6 +40,8 @@
 | 读保护与候选 | read_accept_issue、read_quiesce_drain、program_stale_candidate | 接受/发射分离，旧内容保护，陈旧ticket不能操作新上下文。 |
 | 定向背压 | wait_targeting、wait_race_cancel、ingress_bypass | 不漏唤醒、可取消、合法请求可越过受阻者。 |
 | Bank与sense顺序 | bank_parallel、bank_serial、sense_order_policy | 独立Bank并行，替换策略不能破坏同Bank顺序。 |
+| Cache 受害槽可见期 | victim_visibility、victim_handoff、victim_recency、late_victim | 对照立即失效、预留和延迟选槽，核对 LRU 刷新、旧结果保护和 Egress 交接时刻。 |
+| 读流水与 Raw Buffer | raw_overlap、raw_duplicate、raw_pressure、raw_remap、raw_modes、raw_rewrite | 检查有限容量、释放边界、同页等待、填充阻塞、映射失效、组序、同 Tick 完成与重写。 |
 | Cache与结果存储 | cache_hit、miss_becomes_hit、tx_cache_pressure、rewrite_saved_read | 双槽保护、有限TX反压、旧结果不随重写改变。 |
 | 读窗口与组序 | window_batch_timer、batch_pending、batch_missing、ordered_late_error | Batch边界、主动timer、Pending提示与组内错误返回。 |
 | 链路与正式接受 | rx_reservation、mocs_ingress、link_latency、multi_channel_bandwidth | 在途RX预留、MOCS边界、序列化/传播分离。 |

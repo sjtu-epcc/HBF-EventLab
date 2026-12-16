@@ -34,6 +34,10 @@ std::optional<CacheFill> BankCache::reserve_victim(BankKey bank) {
     }
     if(!victim) return {};
     auto& s=slots[*victim]; s.generation=Generation{checked_add(s.generation.value,1)};
+    // Rank the incoming page at victim selection, not at delayed installation.
+    // Otherwise a hit on the other slot during sense changes the next victim
+    // even when no request ever touched the reserved old page.
+    s.age=checked_add(age_,1); age_=s.age;
     s.reserved=true;
     return CacheFill{bank,*victim,s.generation};
 }
@@ -51,7 +55,6 @@ std::optional<CacheFill> BankCache::replace_reserved(CacheFill f,PhysicalNandAdd
     s.reserved=s.closed=false;
     s.tag=a; s.tag->byte_offset=0; s.filling=true; ++filling_; s.fill_valid=page!=nullptr;
     if(page) s.data=*page;
-    s.age=checked_add(age_,1); age_=s.age;
     return f;
 }
 BankCache::Slot& BankCache::get(CacheFill f) {
@@ -74,7 +77,9 @@ ReadResultLease BankCache::reference(CacheFill f,std::uint32_t offset) {
     if(offset>=dlu_bytes || offset%host_unit_bytes) throw std::invalid_argument("bad Cache fragment");
     auto& s=get(f); const ReadResultId id{checked_add(next_,1)};
     refs_.emplace(id,Ref{f,offset/host_unit_bytes}); if(s.references++==0) ++protected_; next_=id.value;
-    s.age=checked_add(age_,1); age_=s.age;
+    // A pin on a filling page binds its initial result. A hit on a reserved
+    // victim belongs to the old page. Neither is a reuse of the incoming page.
+    if(!s.filling && !s.reserved) { s.age=checked_add(age_,1); age_=s.age; }
     return ReadResultLease(*this,id);
 }
 ReadResultLease BankCache::pin_fill(CacheFill f,std::uint32_t offset) {

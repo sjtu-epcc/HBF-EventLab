@@ -58,10 +58,20 @@ void parse(const std::string& s,WriteCommandMode& value) {
 void parse(const std::string& s,CacheAllocation& value) {
     if(s=="early_eviction") value=CacheAllocation::EarlyEviction;
     else if(s=="early_reservation") value=CacheAllocation::EarlyReservation;
-    else throw std::invalid_argument("expected early_eviction or early_reservation");
+    else if(s=="late_allocation") value=CacheAllocation::LateAllocation;
+    else throw std::invalid_argument("expected early_eviction, early_reservation or late_allocation");
 }
 std::string format(CacheAllocation value) {
+    if(value==CacheAllocation::LateAllocation) return "late_allocation";
     return value==CacheAllocation::EarlyEviction?"early_eviction":"early_reservation";
+}
+void parse(const std::string& s,BankRelease& value) {
+    if(s=="fill_complete") value=BankRelease::FillComplete;
+    else if(s=="raw_buffer_handoff") value=BankRelease::RawBufferHandoff;
+    else throw std::invalid_argument("expected fill_complete or raw_buffer_handoff");
+}
+std::string format(BankRelease value) {
+    return value==BankRelease::FillComplete?"fill_complete":"raw_buffer_handoff";
 }
 void parse(const std::string& s,SenseOrder& value) {
     if(s=="accepted") value=SenseOrder::Accepted;
@@ -141,6 +151,9 @@ Fields fields(SimulationConfiguration& c) {
     add("execution.ucie.response_control_bytes",e.ucie.overhead.response_control_bytes);
     add("execution.ucie.request_fixed_latency_ps",e.ucie.overhead.request_fixed_latency);
     add("execution.ucie.response_fixed_latency_ps",e.ucie.overhead.response_fixed_latency);
+    add("execution.raw_buffer.pages_per_bank",e.raw_pages_per_bank);
+    add("execution.read_pipeline.bank_release",e.bank_release);
+    add("execution.read_pipeline.transfer_ps",e.read_transfer);
     add("execution.bank_cache.allocation",e.cache_allocation);
     add("execution.bank_cache.pages_per_bank",e.bank_cache_pages_per_bank);
     add("execution.buffers.ingress_entries",e.buffers.ingress.entries);add("execution.buffers.ingress_payload_bytes",e.buffers.ingress.payload_bytes);
@@ -257,7 +270,9 @@ void write_configuration_summary(std::ostream& out,const ResolvedSimulationConfi
        <<" read_threshold="<<e.read_dispatch.threshold<<" host_policy="<<c.host.send_policy
        <<" nand_policy="<<e.nand_scheduler<<" ucie_policy="<<e.ucie_scheduler
        <<" sense_order="<<format(e.sense_order)
-       <<" cache_pages_per_bank="<<e.bank_cache_pages_per_bank<<" cache_allocation="<<format(e.cache_allocation)<<"\n"
+       <<" cache_pages_per_bank="<<e.bank_cache_pages_per_bank<<" cache_allocation="<<format(e.cache_allocation)
+       <<" raw_pages_per_bank="<<e.raw_pages_per_bank<<" bank_release="<<format(e.bank_release)
+       <<" read_transfer_ps="<<e.read_transfer.value<<"\n"
        <<"CONFIG retention_fragments="<<c.host.retained_fragments<<" replay_pass_limit="<<c.host.max_replay_passes
        <<" pending_retries="<<c.host.max_pending_retries<<" timeout_retries="<<c.host.max_timeout_retries
        <<" retry_delay="<<c.host.pending_retry_delay.value<<" max_tick="<<format(c.run.max_tick)

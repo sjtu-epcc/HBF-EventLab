@@ -210,6 +210,10 @@ std::optional<ReadOperation> ReadPath::issue_reserved(ReadCandidate c, ReadResul
     }
     return issue_impl(c,std::move(*reserved));
 }
+std::optional<ReadOperation> ReadPath::issue_deferred(ReadCandidate c) {
+    if(!valid(c) || resolve_terminal(c) || probe(c,false).state!=ProbeState::Ready) return {};
+    return issue_impl(c,std::nullopt);
+}
 std::optional<ReadOperation> ReadPath::issue_impl(ReadCandidate c,std::optional<ReadResultLease> data) {
     auto& p=parents_.at({c.channel,c.command});
     const auto id=ReadOperationId{checked_add(next_operation_,1)};

@@ -2,7 +2,7 @@
 
 适用项目版本：**0.5.0**。
 
-本文记录 HBF EventLab 的 176 条设计决策，包括规范关系、条目性质、选择理由、实现位置、验证等级及已知限制。决策以 ADR 和 ADR-LOOP 标识，并通过关联要求和测试追溯其适用范围。
+本文记录 HBF EventLab 的设计决策，包括规范关系、条目性质、选择理由、实现位置、验证等级及已知限制。决策以 ADR 和 ADR-LOOP 标识，并通过关联要求和测试追溯其适用范围。
 
 规范基准为 [OCP HBF Architecture Specification v0.7.0（03 AUG 2026）](https://www.opencompute.org/documents/ocp-hbf-architecture-specification-v0-7-0-final-pdf)，主要对照第 4、5、11 章。规范关系和项目选择必须分开记录；实现一个接口不等于证明任意替代实现都符合规范。
 
@@ -109,7 +109,7 @@
 
 ## 3. 统一决策索引
 
-索引列出全部 158 条决策。详细记录说明每项规则的适用条件、实现机制和验证边界；关联条目用于解释同一行为在路径、资源和 Host 层的协作。
+下表为设计决策索引。详细记录说明每项规则的适用条件、实现机制和验证边界；关联条目用于解释同一行为在路径、资源和 Host 层的协作。
 
 | ID | 内容 | 规范关系 | 条目性质 | 实现与验证状态 |
 |---|---|---|---|---|
@@ -214,7 +214,8 @@
 | [ADR-LOOP-R04](#adr-loop-r04) | 同 Bank 的 sense 顺序由正式接受序或就绪轮次确定。 | 同 Bank 保序由规范规定，排序起点由模型选择 | 行为要求与模型参数 | 已实现 |
 | [ADR-LOOP-R05](#adr-loop-r05) | 每Bank两个页Cache；合法命中不等待读窗口，发射sense前再次查Cache。 | 双缓存和及时命中服务：直接规定；查询流水组织：受规范约束，机制未指定 | 行为要求；实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R06](#adr-loop-r06) | Cache替换仅选择未填充、未被结果引用的槽，无效槽优先，随后选最久未用。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
-| [ADR-LOOP-R07](#adr-loop-r07) | Sense 发射时预留目的槽，填充完成释放 Bank，Cache 引用保护到 Egress 交接。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07](#adr-loop-r07) | 读结果占用有界存储，填充后由 Cache 保护到 Egress 交接。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07a](#adr-loop-r07a) | 读通路的中间页容量、传输延迟和 Bank 释放边界。 | 无直接规定 | 模型／输入假设；可配置策略 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R08](#adr-loop-r08) | erase/program/failure/remap改变介质时失效Cache标签，但保留受保护的已确定结果。 | 受规范约束，机制未指定 | 实现机制；实现保障 | 已实现于当前子集；V1 |
 | [ADR-LOOP-W01](#adr-loop-w01) | 每UCIe channel一个读累积窗口，可覆盖其下多个Die/Bank。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-W02](#adr-loop-w02) | 接受B立即关闭截至自身的当前集合；已转发或0xA的有效B也触发边界，NotTaken/未接受无副作用。 | 规范歧义或未明确边界下的项目解释 | 行为要求（项目解释）；实现机制 | 已实现于当前子集；V2 |
@@ -2156,7 +2157,7 @@
 | 规范依据／无直接依据说明 | §5.3.1(7)的双缓存及第三页可能驱逐背景；替换算法未指定。 |
 | 关联要求／条目 | REQ-READDISPATCH；REQ-MODEL；[ADR-LOOP-R05](#adr-loop-r05)；[ADR-LOOP-R07](#adr-loop-r07) |
 | 选择理由 | 避免UCIe拥塞时覆盖尚未移交的读结果；稳定地选一个可替换槽。 |
-| 模型假设／参数依据 | age 为访问序号。Refs 与标签有效性分开。默认 `early_eviction` 在 Sense 开始即驱逐。`early_reservation` 固定同一个受害槽，Sense 完成才关闭旧标签。已命中的引用仍可读取原字节，全部交接后才复用。规范未指定这两个时刻。 |
+| 模型假设／参数依据 | age 为访问序号。Refs 与标签有效性分开。默认 `early_eviction` 在 Sense 开始即驱逐。`early_reservation` 固定同一个受害槽，Sense 完成才关闭旧标签。已命中的引用仍可读取原字节，全部交接后才复用。`late_allocation` 在数据就绪时才按当时的槽状态选择。两种早选模式都按选槽时刻记录新页的 LRU 顺序。预留期间的旧页命中不提升新页。规范未指定选槽和旧页失效时刻。 |
 | 实现位置（函数／成员） | [std::optional<CacheFill> BankCache::begin_fill](../src/runtime/bank_cache.cpp#L18)；[ReadResultLease BankCache::reference](../src/runtime/bank_cache.cpp#L48) |
 | 验证测试与覆盖 | TX拥塞使受引用槽不可覆盖；失效后旧结果仍可读。另见 [victim_visibility、victim_handoff](../tests/device.cpp)，验证两种可见期及延迟交接。未比较 LRU 优劣。<br>[Device：tx_cache_pressure](../CMakeLists.txt#L158)；[Device：cache_pin_invalidation](../CMakeLists.txt#L160) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
@@ -2164,7 +2165,7 @@
 
 <a id="adr-loop-r07"></a>
 
-#### ADR-LOOP-R07｜Sense 发射时预留目的槽，填充完成释放 Bank，Cache 引用保护到 Egress 交接。
+#### ADR-LOOP-R07｜读结果占用有界存储，填充后由 Cache 保护到 Egress 交接。
 
 | 字段 | 记录 |
 |---|---|
@@ -2175,10 +2176,27 @@
 | 关联要求／条目 | REQ-MODEL；REQ-RESPONSE；[ADR-LOOP-P06](#adr-loop-p06)；[ADR-LOOP-R06](#adr-loop-r06)；[ADR-LOOP-L06](#adr-loop-l06) |
 | 选择理由 | 回答NAND已完成但UCIe忙时结果在哪里；满TX可最终阻挡同Bank新miss。 |
 | 模型假设／参数依据 | 本条无独立数值；沿用所关联条目的配置。 |
-| 实现位置（函数／成员） | [if(!cache_.can_fill(bank))](../src/runtime/device_driver.cpp#L320)；[void DeviceDriver::queue_responses](../src/runtime/device_driver.cpp#L380)；[void ReadPath::transfer_result](../src/runtime/read_path.cpp#L185) |
+| 实现位置（函数／成员） | [DeviceDriver::read_resource_blocked / try_fill](../src/runtime/read_pipeline.cpp)；[void DeviceDriver::queue_responses](../src/runtime/device_driver.cpp#L380)；[void ReadPath::transfer_result](../src/runtime/read_path.cpp#L185) |
 | 验证测试与覆盖 | 有限TX、两槽压力和旧结果保留后的重写。<br>[Device：tx_cache_pressure](../CMakeLists.txt#L158)；[Device：rewrite_saved_read](../CMakeLists.txt#L162) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
 | 已知限制 | 其他有资源的Bank仍可推进；无无限结果暂存副本。 |
+
+<a id="adr-loop-r07a"></a>
+
+#### ADR-LOOP-R07a｜读通路的中间页容量、传输延迟和 Bank 释放边界。
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 无直接规定 |
+| 条目性质 | 模型／输入假设；可配置策略 |
+| 分类边界说明 | §5.3.1 的保序、命中及结果正确性约束仍适用。中间页的位置、容量、额外传输时间和允许下一次 Sense 的内部边界均为项目选择。 |
+| 关联要求／条目 | [ADR-LOOP-R06](#adr-loop-r06)、[ADR-LOOP-R07](#adr-loop-r07) |
+| 选择理由 | 分开观察介质忙、传输与等槽，防止通过无限暂存消除背压。 |
+| 模型假设／参数依据 | 默认无独立 Raw Buffer、零传输时延、填充完成释放 Bank。延迟分配和提前移交均要求正容量。在发射前保守预订，直到填充完成才归还。详见[参数](parameters.md#读通路参考配置)。 |
+| 实现位置（函数／成员） | [读流水](../src/runtime/read_pipeline.cpp)、[配置验证](../src/architecture/execution_configuration.cpp) |
+| 验证测试与覆盖 | [late_victim、raw_overlap、raw_duplicate、raw_pressure、raw_remap、raw_modes](../tests/device.cpp) 覆盖重叠、满载、重复读、映射失效与同 Tick 交接。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 固定传输延迟未校准。同 Bank 有未完成的填充时，编程和擦除保守等待。 |
 
 <a id="adr-loop-r08"></a>
 

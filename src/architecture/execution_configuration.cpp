@@ -3,8 +3,15 @@ namespace hbf_eventlab {
 void ExecutionConfiguration::validate(const StaticDeviceDescription& d) const {
     if(!bank_cache_pages_per_bank)
         throw std::invalid_argument("execution.bank_cache.pages_per_bank: must be positive");
-    if(cache_allocation!=CacheAllocation::EarlyEviction && cache_allocation!=CacheAllocation::EarlyReservation)
+    if(cache_allocation!=CacheAllocation::EarlyEviction && cache_allocation!=CacheAllocation::EarlyReservation &&
+       cache_allocation!=CacheAllocation::LateAllocation)
         throw std::invalid_argument("execution.bank_cache.allocation: unsupported allocation");
+    if(bank_release!=BankRelease::FillComplete && bank_release!=BankRelease::RawBufferHandoff)
+        throw std::invalid_argument("execution.read_pipeline.bank_release: unsupported release point");
+    if(!raw_pages_per_bank && cache_allocation==CacheAllocation::LateAllocation)
+        throw std::invalid_argument("execution.bank_cache.allocation: late_allocation requires positive execution.raw_buffer.pages_per_bank");
+    if(!raw_pages_per_bank && bank_release==BankRelease::RawBufferHandoff)
+        throw std::invalid_argument("execution.read_pipeline.bank_release: raw_buffer_handoff requires positive execution.raw_buffer.pages_per_bank");
     if(sense_order!=SenseOrder::Accepted && sense_order!=SenseOrder::ReadyRound)
         throw std::invalid_argument("execution.nand_scheduler.sense_order: unsupported ordering");
     const auto& speed=ucie_speed_profile(ucie.speed_grade);

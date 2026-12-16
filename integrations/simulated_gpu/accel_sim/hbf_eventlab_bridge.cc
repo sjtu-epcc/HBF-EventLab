@@ -262,7 +262,8 @@ struct hbf_eventlab_bridge_t::implementation {
       }
       device->set_statistics_sink(observations);
       host->set_statistics_sink(observations);
-      device->set_trace([this](const DeviceTrace& e) {
+      const bool pipeline=device->configuration().separate_read_stages();
+      device->set_trace([this,pipeline](const DeviceTrace& e) {
         const std::string_view action=e.action;
         if(action=="read-accepted")observations.active_read_attempts.insert(e.identity);
         if(action=="response-read-candidate" ||
@@ -275,8 +276,10 @@ struct hbf_eventlab_bridge_t::implementation {
         }
         if(action=="read-accepted")
           observations.out<<"accepted "<<e.at.value<<" "<<e.identity<<"\n";
-        if(e.target && (std::string_view(e.action)=="sense-candidate" ||
-                        std::string_view(e.action)=="sense-selected" || std::string_view(e.action)=="prior-sense")) {
+        const bool pipeline_event=pipeline && (action=="sense-finish" || action=="data-ready" ||
+            action=="fill-wait" || action=="cache-fill" || action=="reserved-hit");
+        if(e.target && (pipeline_event || action=="sense-candidate" ||
+                        action=="sense-selected" || action=="prior-sense")) {
           const auto& p=*e.target;
           observations.out<<e.action<<" "<<e.at.value<<" "<<e.identity<<" "<<p.channel<<" "<<p.die<<" "
                           <<p.bank<<" "<<p.block<<" "<<p.page<<"\n";
