@@ -1,0 +1,15 @@
+diff --git a/ggml/src/ggml-cuda/getrows.cu b/ggml/src/ggml-cuda/getrows.cu
+index 43fe1b6..728c1b5 100644
+--- a/ggml/src/ggml-cuda/getrows.cu
++++ b/ggml/src/ggml-cuda/getrows.cu
+@@ -96,6 +96,10 @@ static __global__ void k_get_rows_float(
+         dst_t * GGML_CUDA_RESTRICT dst_row = dst + i10*s1 + i11*s2 + i12*s3;
+         const src0_t * GGML_CUDA_RESTRICT src0_row = (const src0_t *)((const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03);
+ 
++#if defined(GPU_RA_SERIAL_GETROWS) && defined(_WIN32)
++        // Keep the registered scalar F16 read at one PTX instruction in both SM120a builds.
++        #pragma unroll 1
++#endif
+         for (int64_t i00 = blockIdx.y*blockDim.x + threadIdx.x; i00 < ne00; i00 += gridDim.y*blockDim.x) {
+             dst_row[i00] = ggml_cuda_cast<dst_t>(src0_row[i00]);
+         }

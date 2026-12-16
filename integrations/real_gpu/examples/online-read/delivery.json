@@ -1,0 +1,19 @@
+{
+  "jobs": [
+    {
+      "name": "resident",
+      "from": "A07",
+      "mode": "timing_only"
+    },
+    {
+      "name": "ram",
+      "from": "A07",
+      "mode": "ram_store"
+    },
+    {
+      "name": "ssd",
+      "from": "A07",
+      "mode": "ssd_store"
+    }
+  ]
+}

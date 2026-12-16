@@ -1,0 +1,52 @@
+{
+  "schema": "gpu_ra_source_release_v1",
+  "product": "GPU_RA",
+  "line": "feat/Platform",
+  "channel": "release-candidate",
+  "platform": "Linux x86_64 SM89",
+  "default_entry": "scripts/online_read.py",
+  "example": "examples/online-read/projection.ini",
+  "manual": "docs/online/README.md",
+  "statistics": "gpu_ra_online_statistics_v1",
+  "components": {
+    "platform": [
+      "CMakeLists.txt",
+      "cmake",
+      "host",
+      "adapters",
+      "include",
+      "ptx",
+      "src",
+      "configs",
+      "examples",
+      "patches",
+      "scripts/build.ps1",
+      "scripts/configure.ps1",
+      "scripts/gpu-ra.ps1",
+      "scripts/prepare.py",
+      "scripts/prepare_model.py"
+    ],
+    "online": [
+      "scripts/build_online.py",
+      "scripts/online_read.py",
+      "scripts/online_guard.py",
+      "scripts/online_config.py",
+      "scripts/online_replay.py",
+      "scripts/online_retention.py",
+      "scripts/projection_run.py",
+      "reproduction/online_statistics.py",
+      "tests/online_options.py",
+      "tests/online_read_checks.py"
+    ],
+    "manual": [
+      "VERSION",
+      "distribution/platform.json",
+      "docs/online",
+      "THIRD_PARTY_NOTICES.md",
+      "licenses"
+    ],
+    "eventlab": [
+      "../.."
+    ]
+  }
+}

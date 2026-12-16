@@ -4,3 +4,6 @@
 # Windows 批处理脚本使用 CRLF
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Pinned SHA-256 prompt payload for real-GPU online checks
+integrations/real_gpu/examples/prompt.txt -text

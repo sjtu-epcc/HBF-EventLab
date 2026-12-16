@@ -66,6 +66,15 @@ ReadPath::Observation ReadPath::observe(const HostCommand& cmd) const {
     if(view.preparation==BlockPreparation::ErasePending) result.erase_pending=logical.block;
     return result;
 }
+void ReadPath::selected_pending(const HostCommand& cmd) {
+    if (!source_selected_) return;
+    const auto local = cmd.address.local.value;
+    const DluKey key{cmd.address.channel, LocalDlu{local / dlu_bytes}};
+    const auto* context = writes_.find(key);
+    if (!context) throw std::logic_error("lost selected pending generation");
+    source_selected_({key.channel,cmd.id}, PendingSourceIdentity{
+        key,context->generation,static_cast<std::uint32_t>(local % dlu_bytes / host_unit_bytes)});
+}
 ReadSubmission ReadPath::immediate(const HostCommand& cmd,Observation observation) {
     std::optional<ReadResultLease> data;
     if (observation.data) {
@@ -74,6 +83,7 @@ ReadSubmission ReadPath::immediate(const HostCommand& cmd,Observation observatio
     }
     auto& p=accept_parent(cmd);
     p.response=observation.result; p.result=std::move(data);
+    if (observation.data) selected_pending(cmd);
     if(response_ready_)response_ready_(cmd.address.channel,cmd.id);
     admission_.notifications().notify(WaitKey::channel_key(WaitReason::ResponseReady,cmd.address.channel));
     return {SubmitResult::Accepted,observation.data?ReadDisposition::Forwarded:ReadDisposition::Error,
@@ -171,6 +181,7 @@ ReadPath::TerminalResolution ReadPath::resolve_terminal_state(ReadCandidate c,Pa
         }
         data.emplace(results_,*slot); data->store(*o.data);
     }
+    if (o.data) selected_pending(p.command);
     complete(p,o.result,std::move(data));
     return TerminalResolution::Completed;
 }

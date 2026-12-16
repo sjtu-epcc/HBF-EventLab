@@ -1,0 +1,6 @@
+{
+  "backend": "HBF-EventLab",
+  "profile": "readonly-publication",
+  "layer": 10,
+  "max_events_per_batch": 2000000000
+}

@@ -19,6 +19,7 @@ struct GpuControllerConfiguration {
     bool sector_requests=false; // explicit opt-in for live 32B/masked requests
 };
 struct GpuControllerStatistics {
+    std::uint64_t peak_resident_fragments=0;
     std::uint64_t issued=0,completed=0,failed=0,mshr_hits=0,page_reads=0,page_writes=0;
     std::uint64_t requested_read_bytes=0,media_read_bytes=0,unique_write_bytes=0;
     std::uint64_t incomplete_writes=0,max_outstanding=0,max_mshrs=0;
@@ -34,6 +35,8 @@ public:
     using ReadMappingObserver = std::function<void(GlobalRequestId,GlobalRequestId,std::uint64_t,bool)>;
     void set_read_mapping_observer(ReadMappingObserver observer) { read_mapping_=std::move(observer); }
     void start();
+    // Reset statistics and admission limits at a drained image-to-inference boundary.
+    void begin_interval(GpuControllerConfiguration);
     // Streaming dependencies may refer only to previously admitted source IDs.
     void enqueue(GpuTraceRequest);
     // Release a drained batch when future requests will not refer to its IDs.
@@ -44,6 +47,8 @@ public:
     bool success() const {return drained()&&!stats_.failed;}
     std::string waiting_reason() const;
     const GpuControllerStatistics& statistics() const {return stats_;}
+    // Host backend IDs are contiguous; an ID remains live until its terminal callback.
+    std::uint64_t completed_backend_requests() const {return next_backend_-backend_.size();}
     const std::map<GlobalRequestId,GpuRequestResult>& results() const {return results_;}
 private:
     struct Page {

@@ -57,6 +57,10 @@ public:
     // and keeps captured objects alive until the last invocation.
     void set_program_outcome(std::function<ProgramOutcome(const ProgramOperation&)>);
     const RunLimits& run_limits() const { return limits_; }
+    // Read-only GPU_RA diagnostics for the historical TargetClock.
+    void reset_observed_peaks() { outside_execution(); events_.reset_observed_peaks(); }
+    auto observed_peaks() const { return events_.observed_peaks(); }
+    std::uint64_t executed_events() const { return events_.executed(); }
     Tick now() const { return events_.now(); }
     Tick input_floor() const { return events_.now(); }
     bool accepts_at_floor() const { return !events_.tick_started(); }

@@ -169,6 +169,8 @@ private:
     std::map<std::uint64_t,Transaction> transactions_;
     std::map<CommandKey,std::uint64_t> identities_;
     std::set<EventId> events_owned_;
+    void selected(CommandKey,SourceIdentity);
+    std::uint64_t next_selection_=0;
     std::uint64_t next_attempt_=0;
     std::uint64_t last_sense_round_=0;
     DeviceStatistics stats_;

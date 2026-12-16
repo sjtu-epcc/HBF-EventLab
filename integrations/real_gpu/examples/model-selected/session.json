@@ -1,0 +1,19 @@
+{
+  "eventlab_ini": "../../../../experiments/simulated_gpu/gpt2/config/gpt2-eventlab-device.ini",
+  "data_mode": "ram_store",
+  "time": {
+    "contract": "hbf_target_v1",
+    "arrival_source": "logical_dependencies",
+    "da_transport_role": "execution_only",
+    "target_ready_boundary": "eventlab_host_completion"
+  },
+  "workload": {
+    "object": "example.weights",
+    "semantics": "immutable_image_v1",
+    "global_base": 0,
+    "bytes": 8192
+  },
+  "ticket_limit": 4,
+  "fragment_limit": 32,
+  "record_selections": true
+}

@@ -24,8 +24,6 @@ struct BlockReadView {
     BlockPreparation preparation;
     bool current_contents;
 };
-// Outcome is a fault-model input, not inferred from the Host-visible 0x7 alone.
-enum class ProgramOutcome { Success, FailedReusable, FailedUnusable };
 struct EraseOperation { OperationId id; LogicalBlockKey logical; PhysicalBlockKey physical; };
 struct ProgramOperation {
     OperationId id;

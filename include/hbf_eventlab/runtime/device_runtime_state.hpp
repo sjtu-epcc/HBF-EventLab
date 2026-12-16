@@ -1,11 +1,9 @@
 #pragma once
 #include "hbf_eventlab/interfaces/execution_policy.hpp"
+#include "hbf_eventlab/common/read_source.hpp"
 #include <map>
 namespace hbf_eventlab {
-struct BankKey {
-    ChannelId channel; std::uint32_t die,bank;
-    friend bool operator<(BankKey a,BankKey b) { return std::tie(a.channel,a.die,a.bank)<std::tie(b.channel,b.die,b.bank); }
-};
+
 inline BankKey bank_of(PhysicalNandAddress a) { return {a.channel,a.die,a.bank}; }
 inline BankKey bank_of(PhysicalBlockKey a) { return {a.channel,a.die,a.bank}; }
 struct BankOperation { std::uint64_t ticket; MediaOperationKind kind; Tick issued; };

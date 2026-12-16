@@ -1,0 +1,10 @@
+find_package(Threads REQUIRED)
+if(WIN32)
+    set(direct_file direct_file.cpp)
+else()
+    set(direct_file direct_file.cpp direct_file_linux.cpp)
+endif()
+add_library(gpu-ra-byte-store STATIC byte_store.cpp ram_store.cpp ssd_store.cpp resources.cpp
+    ${direct_file} weight_image.cpp)
+target_link_libraries(gpu-ra-byte-store PUBLIC HBFEventLab::core Threads::Threads)
+target_include_directories(gpu-ra-byte-store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR} "${LLAMA_VENDOR}")

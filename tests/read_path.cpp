@@ -5,6 +5,13 @@
 #include <string>
 #include <type_traits>
 
+namespace hbf_eventlab {
+struct ReadPathTestAccess {
+    static void observe_pending(ReadPath& path, std::function<void(CommandKey,SourceIdentity)> observe) {
+        path.source_selected_ = std::move(observe);
+    }
+};
+}
 using namespace hbf_eventlab;
 namespace {
 std::size_t checks = 0;
@@ -133,6 +140,13 @@ void shared_credit() {
 }
 void pending_forward() {
     Fixture f(1);
+    std::vector<std::uint32_t> selected;
+    ReadPathTestAccess::observe_pending(f.reads,[&](CommandKey cmd,SourceIdentity source) {
+        const auto& p=std::get<PendingSourceIdentity>(source);
+        check(cmd.first==f.b.channel && p.dlu.channel==cmd.first && p.dlu.dlu==f.key(0).dlu,"pending DLU identity");
+        check(p.generation==f.writes.find(p.dlu)->generation,"pin current generation before returning");
+        selected.push_back(p.slot);
+    });
     f.write(0,7,1,77);
     check(f.immediate(0,ReadStatus::Success,7).data==DataToken{77},"collecting data forwards before erase");
     check(!f.immediate(0,ReadStatus::PendingWriteMissing,8).data,"missing fragment never reads old NAND");
@@ -144,6 +158,7 @@ void pending_forward() {
     f.erase(); const auto op=f.start(0);
     check(f.immediate(0,ReadStatus::Success,7).data==DataToken{77},"Programming context forwards original data");
     f.writes.finish_program(op.id); f.deliver_writes();
+    check(selected==std::vector<std::uint32_t>{7,63,7},"only formally forwarded slots selected");
     check(f.writes.pending(0)==0,"program completion releases Pending DLU");
     const auto cmd=f.command(Op::Read,0,7); const auto s=f.submit_and_issue(cmd);
     check(s.disposition==ReadDisposition::Queued && s.operation.has_value(),"committed read issues media ticket");

@@ -76,6 +76,15 @@ Tick GpuPageController::next_cycle() const {
     if(last_issue_cycle_&&cycle<=last_issue_cycle_->value/period)cycle=last_issue_cycle_->value/period+1;
     return Tick{checked_mul(cycle,period)};
 }
+void GpuPageController::begin_interval(GpuControllerConfiguration config) {
+    if(!started_ || !drained()) throw std::logic_error("GPU interval requires a drained controller");
+    if(!config.cycle.value || !config.issue_width || !config.issue_limit || !config.mshrs || !config.write_buffers || !config.write_deadline.value)
+        throw std::invalid_argument("invalid GPU interval configuration");
+    retire_completed_history();
+    retired_requests_=0;
+    stats_={};
+    config_=config;
+}
 void GpuPageController::start(){if(started_)throw std::logic_error("GPU already started");started_=true;wake();}
 void GpuPageController::wake(){if(started_&&!pump_event_&&!drained())pump_event_=schedule(next_cycle(),[this]{pump_event_.reset();pump();});}
 std::size_t GpuPageController::mshr_count() const {
@@ -175,6 +184,7 @@ void GpuPageController::submit(Key key,Page& page) {
     if(admission.disposition==InputDisposition::TooLarge)
         throw std::invalid_argument("GPU page exceeds Host resident input budget");
     if(admission.disposition==InputDisposition::Backpressured){++stats_.input_backpressure;return;}
+    stats_.peak_resident_fragments=std::max<std::uint64_t>(stats_.peak_resident_fragments,host_.input_capacity().resident);
     ++next_backend_;page.backend=id;backend_.emplace(id,key);
     if(page.op==Op::Write)++stats_.page_writes;
     else{++stats_.page_reads;stats_.media_read_bytes+=page.bytes;}

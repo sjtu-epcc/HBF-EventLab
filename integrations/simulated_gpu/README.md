@@ -55,7 +55,7 @@ addresses. Bit numbers start at zero and refer to the original address.
 | Value | Mapping |
 |---|---|
 | `identity` (default) | Standard round-robin placement |
-| `c10` / `c11` | XOR page bit 10 / 11 into page bit 0 |
+| `c10` / `c11` / `c12` | XOR page bit 10 / 11 / 12 into page bit 0 |
 | `c10_b11` | XOR page bit 10 into bit 0 and page bit 11 into bit 10 |
 | `channel_xor22` | XOR byte bit 22 into the lowest Channel bit |
 

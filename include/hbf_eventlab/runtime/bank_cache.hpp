@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace hbf_eventlab {
-struct CacheFill { BankKey bank; std::uint32_t slot; Generation generation; };
+
 // 4KiB slots per physical Bank. Invalidating a tag preserves pinned results.
 class BankCache final : public IReadResultStorage {
 public:
@@ -18,6 +18,7 @@ public:
     void cancel_fill(CacheFill);
     std::optional<ReadResultLease> pin(PhysicalNandAddress);
     ReadResultLease pin_fill(CacheFill,std::uint32_t byte_offset);
+    CacheFill identity(ReadResultId id) const { return refs_.at(id).slot; }
     void invalidate(PhysicalBlockKey) noexcept;
     void invalidate_page(PhysicalNandAddress) noexcept;
     void invalidate_all() noexcept;

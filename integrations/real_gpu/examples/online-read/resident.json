@@ -1,0 +1,9 @@
+{
+  "jobs": [
+    {
+      "name": "resident",
+      "from": "A07",
+      "mode": "timing_only"
+    }
+  ]
+}

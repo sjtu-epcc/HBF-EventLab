@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "parameters": {
+    "model": "Qwen3-0.6B F16",
+    "model_sha256": "74878aba1d10648eae3d6cfef822f8c59ce3217b3808b35fce2dd02d975952a2",
+    "primary_prompt": "examples/prompt.txt",
+    "primary_prompt_sha256": "ce4fa40becfa4a191064fbda15721985a953ae231557ea6f6f8f7b669e0d1a74",
+    "primary_prompt_bytes": 249,
+    "prefill_expected_tokens": [
+      44
+    ],
+    "tokens": 2,
+    "tensor": "blk.10.ffn_gate.weight",
+    "offset": 0,
+    "bytes": 6291456,
+    "parent_bytes": 1024,
+    "per_phase": {
+      "parents": 6144,
+      "units_64B": 98304,
+      "per_channel_4KiB": [
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144,
+        6144
+      ],
+      "per_channel_local": [
+        98304,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "time_scope": "\u4e24\u9636\u6bb5\u590d\u7528\u540c\u4e00\u4f1a\u8bdd\uff0c\u7d2f\u8ba1\u91cf\u53d6\u76f8\u90bb\u5feb\u7167\u7684\u5dee\u3002\u5cf0\u503c\u987b\u5728\u533a\u95f4\u5185\u72ec\u7acb\u8bb0\u5f55\u3002",
+    "base": {
+      "device.capabilities": {
+        "mocs_supported": 1024
+      },
+      "device.selected": {
+        "mocs_selected": 256
+      },
+      "execution.bank_cache": {
+        "pages_per_bank": 2
+      },
+      "execution.nand_scheduler": {
+        "sense_order": "ready_round"
+      },
+      "execution.buffers": {
+        "ingress_entries": 16,
+        "ingress_payload_bytes": 16384,
+        "egress_entries": 8,
+        "egress_payload_bytes": 512
+      },
+      "execution.read_dispatch": {
+        "wait_ps": 10000,
+        "threshold": 32
+      }
+    },
+    "controller": {
+      "gpu_mshrs": 512,
+      "gpu_max_outstanding": 128,
+      "gpu_issue_width": 2,
+      "gpu_cycle_ps": 1000,
+      "gpu_merge_reads": true,
+      "gpu_read_window_ps": 0,
+      "sector_requests": true
+    },
+    "clock": "dependency-driven read, stage 0, immediate successor after 1 ps",
+    "record": "gpu_ra_live_gate_v1",
+    "protocol": "live19",
+    "window": {
+      "warps": 8,
+      "depth": 4,
+      "parents": 32,
+      "fragment_limit": 2048,
+      "workload": {
+        "object": "blk.10.ffn_gate.weight",
+        "global_base": 0,
+        "bytes": 6291456,
+        "semantics": "immutable_image_v1"
+      },
+      "time": {
+        "contract": "hbf_target_v1",
+        "arrival_source": "logical_dependencies",
+        "da_transport_role": "execution_only",
+        "target_ready_boundary": "eventlab_host_completion"
+      }
+    }
+  }
+}

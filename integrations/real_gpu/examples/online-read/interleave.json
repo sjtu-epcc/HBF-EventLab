@@ -1,0 +1,15 @@
+{
+  "jobs": [
+    {
+      "name": "resident",
+      "from": "A07",
+      "mode": "timing_only"
+    },
+    {
+      "name": "stripe128k",
+      "from": "A07",
+      "mode": "timing_only",
+      "ini": "interleave.ini"
+    }
+  ]
+}

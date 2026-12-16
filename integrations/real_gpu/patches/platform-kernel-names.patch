@@ -1,0 +1,45 @@
+diff --git a/ggml/src/ggml-cuda/binbcast.cu b/ggml/src/ggml-cuda/binbcast.cu
+index 1028a593ea6d077253801b16aa801ddcf56a7ce7..5df1b853d4b0e6667c36145c4369828da1f624fa 100644
+--- a/ggml/src/ggml-cuda/binbcast.cu
++++ b/ggml/src/ggml-cuda/binbcast.cu
+@@ -7,26 +7,35 @@
+ template<typename T, size_t>
+ using type_for_index = T;
+ 
+-static __device__ __forceinline__ float op_repeat(const float a, const float b) {
++// Stable template arguments across the paired native and instrumented CUDA modules.
++namespace gpu_ra_binbcast {
++__device__ __forceinline__ float op_repeat(const float a, const float b) {
+     return b;
+     GGML_UNUSED(a);
+ }
+ 
+-static __device__ __forceinline__ float op_add(const float a, const float b) {
++__device__ __forceinline__ float op_add(const float a, const float b) {
+     return a + b;
+ }
+ 
+-static __device__ __forceinline__ float op_sub(const float a, const float b) {
++__device__ __forceinline__ float op_sub(const float a, const float b) {
+     return a - b;
+ }
+ 
+-static __device__ __forceinline__ float op_mul(const float a, const float b) {
++__device__ __forceinline__ float op_mul(const float a, const float b) {
+     return a * b;
+ }
+ 
+-static __device__ __forceinline__ float op_div(const float a, const float b) {
++__device__ __forceinline__ float op_div(const float a, const float b) {
+     return a / b;
+ }
++} // namespace gpu_ra_binbcast
++
++using gpu_ra_binbcast::op_repeat;
++using gpu_ra_binbcast::op_add;
++using gpu_ra_binbcast::op_sub;
++using gpu_ra_binbcast::op_mul;
++using gpu_ra_binbcast::op_div;
+ 
+ template <float (*bin_op)(const float, const float),
+           typename src0_t,

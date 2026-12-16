@@ -59,6 +59,42 @@ struct Record {
     void write(const StatReadWindowRemoved& e){type("ReadWindowRemoved");at(e.at);field("id",e.id.value);}
     void write(const StatReadWindowReleased& e){type("ReadWindowReleased");at(e.at);field("channel",e.channel);ids("members",e.members);field("reason",unsigned(e.reason));field("first_arrival",e.first_arrival.value);field("deadline",e.deadline.value);}
     void write(const StatReadServed& e){type("ReadServed");at(e.at);field("id",e.id.value);field("kind",unsigned(e.kind));optional_number("bank_ticket",e.bank_ticket);}
+    void address(const PhysicalNandAddress& p) {
+        field("channel",p.channel);field("die",p.die);field("bank",p.bank);
+        field("block",p.block);field("page",p.page);field("byte_offset",p.byte_offset);
+    }
+    void fill(const CacheFill& f) {
+        field("fill_channel",f.bank.channel);field("fill_die",f.bank.die);field("fill_bank",f.bank.bank);
+        field("fill_slot",f.slot);field("fill_generation",f.generation.value);
+    }
+    void write(const StatBlockErased& e) {
+        type("BlockErased");at(e.at);field("channel",e.block.channel);field("die",e.block.die);
+        field("bank",e.block.bank);field("block",e.block.block);field("erase_epoch",e.erase_epoch);
+    }
+    void write(const StatProgramTransition& e) {
+        type(e.outcome?"ProgramFinished":"ProgramIssued");at(e.at);address(e.physical);
+        field("erase_epoch",e.erase_epoch);field("operation",e.operation.value);
+        field("dlu_channel",e.dlu.channel);field("local_dlu",e.dlu.dlu.value);
+        field("generation",e.generation.value);if(e.outcome)field("outcome",unsigned(*e.outcome));
+    }
+    void write(const StatPageProgrammed& e) {
+        type("PageProgrammed");at(e.at);address(e.physical);field("erase_epoch",e.erase_epoch);
+        field("dlu_channel",e.dlu.channel);field("local_dlu",e.dlu.dlu.value);
+    }
+    void write(const StatReadSourceSelected& e) {
+        type("ReadSourceSelected");at(e.at);field("selection_id",e.selection_id);field("bytes",e.bytes);
+        field("command_channel",e.command.first);field("command",e.command.second.value);
+        if(const auto* p=std::get_if<PendingSourceIdentity>(&e.source)) {
+            text("source","pending");field("dlu_channel",p->dlu.channel);field("local_dlu",p->dlu.dlu.value);
+            field("generation",p->generation.value);field("slot",p->slot);
+        } else if(const auto* c=std::get_if<CacheSourceIdentity>(&e.source)) {
+            text("source","cache");fill(c->fill);field("page_byte_offset",c->page_byte_offset);
+        } else {
+            const auto& n=std::get<NandSourceIdentity>(e.source);
+            text("source","nand");address(n.physical);fill(n.fill);field("erase_epoch",n.erase_epoch);
+            field("read_operation",n.read_operation.value);flag("written",n.written);
+        }
+    }
     std::string finish(){out<<"}\n";return out.str();}
 };
 }

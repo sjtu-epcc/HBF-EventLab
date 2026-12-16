@@ -1,0 +1,11 @@
+{
+  "eventlab_ini": "../../../../experiments/simulated_gpu/gpt2/config/gpt2-eventlab-device.ini",
+  "data_mode": "timing_only",
+  "gpu_remap": "identity",
+  "gpu_mshrs": 2,
+  "gpu_max_outstanding": 2,
+  "gpu_issue_width": 2,
+  "gpu_merge_reads": true,
+  "gpu_read_window_ps": 1000,
+  "sector_requests": true
+}

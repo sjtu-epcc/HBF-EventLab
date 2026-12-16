@@ -1,0 +1,5 @@
+{
+  "gpu_remap": "c10",
+  "gpu_mshrs": 128,
+  "issue_limit": 1
+}

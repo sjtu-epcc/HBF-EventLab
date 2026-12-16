@@ -1,0 +1,6 @@
+{
+  "backend": "eventlab",
+  "pages_per_block": 4,
+  "blocks_per_bank": 262144,
+  "max_events_per_batch": 2000000000
+}

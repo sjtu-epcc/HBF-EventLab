@@ -1,0 +1,14 @@
+{
+  "schema": "gpu_ra_source_release_v1",
+  "product": "GPU_RA",
+  "version": "platform-2026.12.14-rc.1",
+  "revision": "f3d980acaf7e9f76cb93e9ff928562ed94f04d51",
+  "eventlab_tree": "2e43b0b116a442986df2a838052253f233abd334",
+  "upstream_eventlab": "c153b95b6f2ec233b057d437a6ff1a503a03a875",
+  "components": {
+    "platform": 222,
+    "online": 10,
+    "manual": 11,
+    "eventlab": 277
+  }
+}

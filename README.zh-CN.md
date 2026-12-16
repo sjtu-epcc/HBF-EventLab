@@ -81,6 +81,13 @@ ctest --test-dir build-simgpu -C Release -R '^gpu_' --output-on-failure
 在 Linux 上准备固定版本的模拟器并构建桥接层，再按
 [GPT-2 回放指南](experiments/simulated_gpu/gpt2/README.md) 采集和回放轨迹。
 
+### 真实 GPU（可选）
+
+HBF_EVENTLAB_REAL_GPU 默认是 OFF。真实 GPU 平台接入与外部字节交付模块
+（ByteStore / RamStore / SsdStore）位于 integrations/real_gpu/。配置预检、
+Host 桥接离线回放与 Linux CUDA 在线运行步骤见 [真实 GPU 集成说明](integrations/real_gpu/README.md)
+与 [平台使用手册](integrations/real_gpu/docs/online/README.md)。
+
 ### 配置与查看结果
 
 Linux 示例：

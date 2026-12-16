@@ -1,0 +1,331 @@
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 22e5fd9c7d998fe93fd9e04b5dae6806d58c60af..4be9e5922deebd57ffdcf2cab0fe1befa343e837 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1,3 +1,4 @@
++#include "gpu_ra_hook.h"
+ // Note: porting this file to C++ is a work in progress
+ 
+ #ifdef _WIN32
+@@ -1883,6 +1884,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+             }
+         }
+ 
++        for(int i=0;i<split->graph.n_nodes;++i) {
++            const auto* node=split->graph.nodes[i];
++            const gpu_ra_dispatch event{"route",ggml_backend_name(split_backend),node,nullptr,0,node->data,ggml_nbytes(node),nullptr};
++            if(gpu_ra_emit_dispatch(&event)) return GGML_STATUS_FAILED;
++        }
++        for(int i=0;i<split->n_inputs;++i) {
++            const auto* tensor=split->inputs[i];
++            const gpu_ra_dispatch event{"copy","scheduler.copy",tensor,tensor->data,ggml_nbytes(tensor),nullptr,0,nullptr};
++            if(gpu_ra_emit_dispatch(&event)) return GGML_STATUS_FAILED;
++        }
+         // copy the input tensors to the split backend
+         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+diff --git a/ggml/src/ggml-cuda/binbcast.cu b/ggml/src/ggml-cuda/binbcast.cu
+index f7c3a7322f28f461897de9b73b921a47027e2d6c..1028a593ea6d077253801b16aa801ddcf56a7ce7 100644
+--- a/ggml/src/ggml-cuda/binbcast.cu
++++ b/ggml/src/ggml-cuda/binbcast.cu
+@@ -1,3 +1,4 @@
++#include "gpu_ra_hook.h"
+ #include "binbcast.cuh"
+ #include "convert.cuh"
+ #include <cstdint>
+@@ -392,6 +393,8 @@ struct bin_bcast_cuda {
+     void operator()(const struct ggml_tensor * src0, const struct ggml_tensor * src1, struct ggml_tensor * dst,
+             const src0_t * src0_dd, const src1_t * src1_dd, dst_t * dst_dd,
+             cudaStream_t stream) {
++        gpu_ra_before("launch","unknown.binbcast_first_operand",dst,src0_dd,ggml_nbytes(src0),dst_dd,0,stream);
++        gpu_ra_before("launch",dst->op==GGML_OP_MUL && src1->type==GGML_TYPE_F32 && n_fuse==1 ? "llama.binbcast_weight.v1":"unknown.binbcast",dst,src1_dd,ggml_nbytes(src1),dst_dd,0,stream);
+         launch_bin_bcast_pack<bin_op, src0_t, src1_t, dst_t>(
+             src0, src1, dst, src0_dd, src1_dd, dst_dd, stream, std::make_index_sequence<n_fuse>{});
+     }
+diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
+index 6b36ca90b936da27d1593ea31f8ce681b98c98fb..038efdcf231b445d423731495b92f8228764d5a4 100644
+--- a/ggml/src/ggml-cuda/common.cuh
++++ b/ggml/src/ggml-cuda/common.cuh
+@@ -120,7 +120,7 @@
+ // However, this has been bugged in CTK < 12.3 for MSVC builds, see
+ // https://github.com/ggml-org/llama.cpp/pull/22522#discussion_r3302393293
+ // __CUDA_ARCH__  is undefined in host passes; GPU arch check happens in device-side code.
+-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && \
++#if !defined(GPU_RA_DISABLE_PDL) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && \
+     (CUDART_VERSION >= 12030 || (!(defined(_MSC_VER) && !defined(__clang__)) && CUDART_VERSION >= 11080))
+ #    define GGML_CUDA_USE_PDL
+ #endif  // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && (CUDART_VERSION >= 12030 || (!(defined(_MSC_VER) && !defined(__clang__)) && CUDART_VERSION >= 11080))
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+index 119897c6c9e4fee7e0351777717306dd01474dc2..57fb4025b6bd8ddb1bc816d15191ec1e7b95ece6 100644
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -1,8 +1,9 @@
++#include "gpu_ra_hook.h"
+ #include "convert.cuh"
+ #include "dequantize.cuh"
+ 
+ #include <cstdint>
+-#ifdef GPU_RA_PTX_BUILD
++#ifdef GPU_RA_PROJECTION_PARTITION
+ #include "projection.hpp"
+ #include <cstdlib>
+ #include <type_traits>
+@@ -486,6 +487,8 @@ static void convert_unary_cuda(const void * vx, dst_t * y,
+ 
+ template <typename src_t, typename dst_t>
+ static void launch_contiguous_conversion(const void * vx, dst_t * y, int64_t k, bool vectorized, cudaStream_t stream) {
++    const bool supported=std::is_same_v<src_t,half> && std::is_same_v<dst_t,float>;
++    gpu_ra_before("launch",supported?"llama.convert_f16_f32.v1":"unknown.convert",nullptr,vx,uint64_t(k)*sizeof(src_t),y,uint64_t(k)*sizeof(dst_t),stream);
+     if (vectorized) {
+         const int64_t k4 = k/4;
+         const int64_t num_blocks = (k4 + CUDA_DEQUANTIZE_BLOCK_SIZE - 1) / CUDA_DEQUANTIZE_BLOCK_SIZE;
+@@ -501,7 +504,7 @@ static void convert_unary_cont_cuda(const void * vx, dst_t * y, const int64_t k,
+     const bool vectorized = k % 4 == 0 &&
+         (uintptr_t) vx % alignof(cvt_vec4<src_t>) == 0 &&
+         (uintptr_t) y  % alignof(cvt_vec4<dst_t>) == 0;
+-#ifdef GPU_RA_PTX_BUILD
++#ifdef GPU_RA_PROJECTION_PARTITION
+     if constexpr (std::is_same_v<src_t, half> && std::is_same_v<dst_t, float>) {
+         constexpr int64_t elements_per_tile = projection_tile_bytes / sizeof(src_t);
+         if (k > elements_per_tile && std::getenv("GPU_RA_TILE_PROJECTIONS") != nullptr) {
+diff --git a/ggml/src/ggml-cuda/getrows.cu b/ggml/src/ggml-cuda/getrows.cu
+index d97e8fdb0f401a9f68394c915aa564e1cee321ac..1c44131bbaba4d8b47fc42a830c3d5b5eaf6b202 100644
+--- a/ggml/src/ggml-cuda/getrows.cu
++++ b/ggml/src/ggml-cuda/getrows.cu
+@@ -1,3 +1,4 @@
++#include "gpu_ra_hook.h"
+ #include "getrows.cuh"
+ #include "dequantize.cuh"
+ #include "convert.cuh"
+@@ -269,6 +270,7 @@ static void get_rows_cuda_float(
+             const int block_num_y = vec_block_num_y;
+             const dim3 block_nums(ne10, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
+             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{block_nums, block_dims, 0, stream};
++            gpu_ra_before("launch",std::is_same_v<src0_t,half> && std::is_same_v<dst_t,float> ? "llama.getrows_vector.v1":"unknown.getrows",nullptr,src0_d,ne00*sizeof(src0_t),dst_d,0,stream);
+             ggml_cuda_kernel_launch(k_get_rows_float_vec<dst_t>, launch_params,
+                 (const dst_t *) src0_d, src1_d, dst_d,
+                 ne00v, ne11, ne12_fdv,
+@@ -283,6 +285,7 @@ static void get_rows_cuda_float(
+     const dim3 block_nums(ne10, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
+ 
+     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{block_nums, block_dims, 0, stream};
++    gpu_ra_before("launch",std::is_same_v<src0_t,half> && std::is_same_v<dst_t,float> ? "llama.getrows_weight.v1":"unknown.getrows",nullptr,src0_d,ne00*sizeof(src0_t),dst_d,0,stream);
+     ggml_cuda_kernel_launch(k_get_rows_float<src0_t, dst_t>, launch_params,
+         src0_d, src1_d, dst_d,
+         ne00, /*ne01, ne02, ne03,*/
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 454d17d789fbe2480639634d7fa660b512fd0331..963ae5ec6958506df3cba60fe886f9c51bb70c72 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -1,3 +1,4 @@
++#include "gpu_ra_hook.h"
+ #include "ggml-cuda.h"
+ #include "ggml-impl.h"
+ #include "ggml-backend-impl.h"
+@@ -1536,6 +1537,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+             s03 = ne02*s02;
+             is_src0_cont_2 = true;
+         }
++        gpu_ra_before("producer",compute_type==GGML_TYPE_F32 && src0->type==GGML_TYPE_F16 && ggml_is_contiguous(src0) ? "ggml.convert.complete_submission":"unknown.transform",dst,src0->data,ggml_nbytes(src0),src0_alloc.get(),uint64_t(ggml_nelements(src0))*sizeof(cuda_t),main_stream);
+         src0_ptr = src0_alloc.get();
+     }
+ 
+@@ -1611,6 +1613,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+     // However, for some old NVIDIA and AMD GPUs the strided/Ex GEMM is much slower,
+     //     probably because the internal kernel selection logic is suboptimal.
+     if (compute_type == GGML_TYPE_F32 && ne12 == 1 && ne13 == 1) {
++        gpu_ra_before("library","cublasSgemm",dst,src0_ptr,uint64_t(ggml_nelements(src0))*sizeof(cuda_t),dst_ptr,0,main_stream);
+         CUBLAS_CHECK(
+             cublasSgemm(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                     ne01, ne11, ne10,
+@@ -1618,6 +1621,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                                            (const float *) src1_ptr, s11,
+                     (const float *) beta,  (float       *)  dst_ptr, ldc));
+     } else if (ne12 == 1 && ne13 == 1) {
++        gpu_ra_before("library","cublasGemmEx",dst,src0_ptr,uint64_t(ggml_nelements(src0))*sizeof(cuda_t),dst_ptr,0,main_stream);
+         CUBLAS_CHECK(
+             cublasGemmEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                     ne01, ne11, ne10,
+@@ -1633,6 +1637,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+ 
+         // there is no broadcast and src0, src1 are contiguous across dims 2, 3
+         // use cublasGemmStridedBatchedEx
++        gpu_ra_before("library","cublasGemmStridedBatchedEx",dst,src0_ptr,uint64_t(ggml_nelements(src0))*sizeof(cuda_t),dst_ptr,0,main_stream);
+         CUBLAS_CHECK(
+         cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                 ne01, ne11, ne10,
+@@ -1671,6 +1676,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+ 
+         CUDA_CHECK(cudaGetLastError());
+ 
++        gpu_ra_before("library","cublasGemmBatchedEx",dst,src0_ptr,uint64_t(ggml_nelements(src0))*sizeof(cuda_t),dst_ptr,0,main_stream);
+         CUBLAS_CHECK(
+         cublasGemmBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                 ne01, ne11, ne10,
+@@ -1976,8 +1982,9 @@ static bool ggml_cuda_match_shared_expert(const ggml_cgraph * graph, int routed_
+ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+     GGML_TENSOR_BINARY_OP_LOCALS
+ 
+-    if (ggml_cuda_op_mul_mat_use_fwht(dst) && ggml_cuda_op_fwht(ctx, src1, dst)) {
+-        return;
++    if (ggml_cuda_op_mul_mat_use_fwht(dst)) {
++        gpu_ra_before("select","fwht",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
++        if (ggml_cuda_op_fwht(ctx, src1, dst)) return;
+     }
+ 
+     // If src0 is a temporary compute buffer it may have some padding that needs to be cleared for mul_mat_vec_q or mul_mat_q.
+@@ -1986,6 +1993,7 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
+     const bool bad_padding_clear = ggml_backend_buffer_get_usage(src0->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE
+         && ggml_nbytes(src0) != ggml_backend_buffer_get_alloc_size(src0->buffer, src0) && src0->view_src;
+     if (bad_padding_clear || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
++        gpu_ra_before("select","ggml_cuda_mul_mat_cublas",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+         ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);
+         return;
+     }
+@@ -1996,6 +2004,7 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
+     if (ggml_cuda_should_use_mmvf(src0->type, cc, warp_size, src0->ne, src0->nb, ne11)) {
+         // The custom F16 vector kernel can be used over batched cuBLAS GEMM.
+         // But this is only faster for GPUs without tensor cores or with a thin src0 matrix (particularly KQV in attention)
++        gpu_ra_before("select","ggml_cuda_mul_mat_vec_f",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+         ggml_cuda_mul_mat_vec_f(ctx, src0, src1, nullptr, dst);
+         return;
+     }
+@@ -2010,21 +2019,26 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
+         dst_vec.nb[1] = dst_vec.nb[0]*ne11;
+         dst_vec.nb[2] = dst_vec.nb[1];
+         dst_vec.nb[3] = dst_vec.nb[1];
++        gpu_ra_before("select","ggml_cuda_mul_mat_vec_f",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+         ggml_cuda_mul_mat_vec_f(ctx, src1, src0, nullptr, &dst_vec);
+         return;
+     }
+     if (ggml_cuda_should_use_mmf(src0->type, cc, warp_size, src0->ne, src0->nb, ne11, /*mul_mat_id =*/ false)) {
++        gpu_ra_before("select","ggml_cuda_mul_mat_f",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+         ggml_cuda_mul_mat_f(ctx, src0, src1, nullptr, dst);
+         return;
+     }
+     if (ggml_cuda_should_use_mmvq(src0->type, cc, ne11)) {
++        gpu_ra_before("select","ggml_cuda_mul_mat_vec_q",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+         ggml_cuda_mul_mat_vec_q(ctx, src0, src1, nullptr, dst);
+         return;
+     }
+     if (ggml_cuda_should_use_mmq(src0->type, cc, ne11, /*n_experts =*/ 0)) {
++        gpu_ra_before("select","ggml_cuda_mul_mat_q",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+         ggml_cuda_mul_mat_q(ctx, src0, src1, nullptr, dst);
+         return;
+     }
++    gpu_ra_before("select","ggml_cuda_mul_mat_cublas",dst,src0->data,ggml_nbytes(src0),dst->data,0,ctx.stream());
+     ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);
+ }
+ 
+@@ -2221,6 +2235,7 @@ static void ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor *
+ }
+ 
+ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tensor * dst) {
++    gpu_ra_before("node","cuda",dst,nullptr,0,dst->data,ggml_nbytes(dst),ctx.stream());
+     switch (dst->op) {
+         case GGML_OP_ARGMAX:
+             ggml_cuda_argmax(ctx, dst);
+@@ -2250,6 +2265,7 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
+             ggml_cuda_dup(ctx, dst);
+             break;
+         case GGML_OP_CPY:
++            gpu_ra_before("copy","cuda.copy",dst,dst->src[0]->data,ggml_nbytes(dst->src[0]),dst->src[1]->data,ggml_nbytes(dst->src[1]),ctx.stream());
+             ggml_cuda_cpy(ctx, dst->src[0], dst->src[1]);
+             break;
+         case GGML_OP_CONT:
+@@ -4596,7 +4612,7 @@ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph
+     return 0;
+ }
+ 
+-static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, const void * graph_key) {
++static bool ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, const void * graph_key) {
+     bool graph_evaluated_or_captured = false;
+ 
+     // flag used to determine whether it is an integrated_gpu
+@@ -4781,11 +4797,15 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                 GGML_UNUSED(integrated);
+ #endif  // NDEBUG
+ 
+-                bool ok = ggml_cuda_compute_forward(*cuda_ctx, node);
++                bool ok;
++                try {
++                    ok=ggml_cuda_compute_forward(*cuda_ctx,node);
++                    if(ok) gpu_ra_before("submitted","cuda",node,nullptr,0,node->data,ggml_nbytes(node),cuda_ctx->stream());
++                } catch(const gpu_ra_rejected&) { return false; }
+                 if (!ok) {
+                     GGML_LOG_ERROR("%s: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
+                 }
+-                GGML_ASSERT(ok);
++                if(!ok) return false;
+ 
+                 if (!is_concurrent_event_active) {
+                     try_launch_concurrent_event(node);
+@@ -4823,6 +4843,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+         graph_evaluated_or_captured = true;
+ #endif  // USE_CUDA_GRAPH
+     }
++    return true;
+ }
+ 
+ #ifdef USE_CUDA_GRAPH
+@@ -4900,7 +4921,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
+         CUDA_CHECK(cudaStreamBeginCapture(cuda_ctx->stream(), cudaStreamCaptureModeRelaxed));
+     }
+ 
+-    ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
++    if(!ggml_cuda_graph_evaluate_and_capture(cuda_ctx,cgraph,use_cuda_graph,cuda_graph_update_required,graph_key)) return GGML_STATUS_FAILED;
+ 
+     return GGML_STATUS_SUCCESS;
+ }
+diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
+index 373942e1be6e375985320b11dc72d994c757b3e5..9c750c8e3c45063c19ad9c929f242945020c36ee 100644
+--- a/ggml/src/ggml-cuda/mmvf.cu
++++ b/ggml/src/ggml-cuda/mmvf.cu
+@@ -1,10 +1,11 @@
++#include "gpu_ra_hook.h"
+ #include "ggml.h"
+ #include "common.cuh"
+ #include "unary.cuh"
+ #include "mmvf.cuh"
+ #include "mmf.cuh"
+ #include "convert.cuh"
+-#ifdef GPU_RA_PTX_BUILD
++#ifdef GPU_RA_PROJECTION_PARTITION
+ #include "projection.hpp"
+ #include <algorithm>
+ #include <atomic>
+@@ -407,6 +408,7 @@ static void mul_mat_vec_f_switch_fusion(
+     const ggml_cuda_kernel_launch_params launch_params = {block_nums, block_dims, nbytes_shared, stream};
+ 
+     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr;
++    gpu_ra_before("launch",std::is_same_v<T,half> && !has_fusion && !ids ? "llama.mmvf_f16.v1":"unknown.mmvf",nullptr,x,uint64_t(ncols)*sizeof(T),dst,0,stream);
+     if constexpr (ncols_dst == 1) {
+         if (has_fusion) {
+             ggml_cuda_kernel_launch(mul_mat_vec_f<T, type_acc, ncols_dst, block_size, true, is_multi_token_id>, launch_params,
+@@ -723,7 +725,7 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor
+         } break;
+         case GGML_TYPE_F16: {
+             const half * src0_d = (const half *) src0->data;
+-#ifdef GPU_RA_PTX_BUILD
++#ifdef GPU_RA_PROJECTION_PARTITION
+             // Bound each long grid while retaining the original per-row MMVF and its stream.
+             // The same launch partition is used by the native and timed execution paths.
+             if (ncols_dst == 1 && ne02 == 1 && ne03 == 1 && ne12 == 1 &&
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 44e5d8b0e7ae21d81d30af6ad04751f03b71ea13..e809828e122012591b755a57f1fa2f15dbaba6b4 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -4021,3 +4021,13 @@ uint32_t llama_model_get_tok_embd_rows(const struct llama_model * model, const l
+ }
+ 
+ extern "C" LLAMA_API const ggml_tensor* gpu_ra_find_tensor(const llama_model* m,const char* name) { return m->get_tensor(name); }
++
++extern "C" LLAMA_API size_t gpu_ra_model_weight_count(const llama_model* model) {
++    return model->tensors_by_name.size();
++}
++extern "C" LLAMA_API const ggml_tensor* gpu_ra_model_weight_at(const llama_model* model, size_t i, const char** name) {
++    if (i >= model->tensors_by_name.size() || !name) return nullptr;
++    const auto& item=model->tensors_by_name[i];
++    *name=item.first.c_str();
++    return item.second;
++}

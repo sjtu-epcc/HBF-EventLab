@@ -1,0 +1,127 @@
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -4019,3 +4019,5 @@
+ 
+     return n_tokens * (uint32_t) tensor->ne[0];
+ }
++
++extern "C" LLAMA_API const ggml_tensor* gpu_ra_find_tensor(const llama_model* m,const char* name) { return m->get_tensor(name); }
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2643,7 +2643,9 @@
+ 
+     // mixed path (ubatch.is_mixed()): set_rows the token rows into a copy of the embd rows, with its own inputs as select branches must not share tensors
+     // TODO: use inp->tokens and inp->embd once ggml_build_forward_select allows it
+-    const bool has_mixed = llm_arch_supports_mixed_batch(arch) && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT;
++    const char * sampled_token_only = std::getenv("GPU_RA_TOKEN_INPUT_ONLY");
++    const bool has_mixed = llm_arch_supports_mixed_batch(arch) && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT &&
++        !(sampled_token_only && std::strcmp(sampled_token_only, "1") == 0);
+ 
+     const int64_t n_tok_rows = has_mixed ? llm_graph_n_tok_rows(ubatch) : 0;
+ 
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -2,6 +2,11 @@
+ #include "dequantize.cuh"
+ 
+ #include <cstdint>
++#ifdef GPU_RA_PTX_BUILD
++#include "projection.hpp"
++#include <cstdlib>
++#include <type_traits>
++#endif
+ 
+ #define CUDA_Q8_0_NE_ALIGN 2048
+ 
+@@ -480,10 +485,8 @@
+ }
+ 
+ template <typename src_t, typename dst_t>
+-static void convert_unary_cont_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+-    if (k % 4 == 0 &&
+-        (uintptr_t) vx % alignof(cvt_vec4<src_t>) == 0 &&
+-        (uintptr_t) y  % alignof(cvt_vec4<dst_t>) == 0) {
++static void launch_contiguous_conversion(const void * vx, dst_t * y, int64_t k, bool vectorized, cudaStream_t stream) {
++    if (vectorized) {
+         const int64_t k4 = k/4;
+         const int64_t num_blocks = (k4 + CUDA_DEQUANTIZE_BLOCK_SIZE - 1) / CUDA_DEQUANTIZE_BLOCK_SIZE;
+         convert_unary_cont_vec4<src_t, dst_t><<<num_blocks, CUDA_DEQUANTIZE_BLOCK_SIZE, 0, stream>>>(vx, y, k4);
+@@ -491,6 +494,27 @@
+     }
+ 
+     convert_unary_cuda<src_t>(vx, y, k, 1, 1, 1, k, k, k, stream);
++}
++
++template <typename src_t, typename dst_t>
++static void convert_unary_cont_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
++    const bool vectorized = k % 4 == 0 &&
++        (uintptr_t) vx % alignof(cvt_vec4<src_t>) == 0 &&
++        (uintptr_t) y  % alignof(cvt_vec4<dst_t>) == 0;
++#ifdef GPU_RA_PTX_BUILD
++    if constexpr (std::is_same_v<src_t, half> && std::is_same_v<dst_t, float>) {
++        constexpr int64_t elements_per_tile = projection_tile_bytes / sizeof(src_t);
++        if (k > elements_per_tile && std::getenv("GPU_RA_TILE_PROJECTIONS") != nullptr) {
++            const auto *src = static_cast<const src_t *>(vx);
++            for (int64_t first = 0; first < k; first += elements_per_tile) {
++                const auto n = std::min(k - first, elements_per_tile);
++                launch_contiguous_conversion<src_t>(src + first, y + first, n, vectorized, stream);
++            }
++            return;
++        }
++    }
++#endif
++    launch_contiguous_conversion<src_t>(vx, y, k, vectorized, stream);
+ }
+ 
+ to_bf16_cuda_t ggml_get_to_bf16_cuda(ggml_type type) {
+--- a/ggml/src/ggml-cuda/mmvf.cu
++++ b/ggml/src/ggml-cuda/mmvf.cu
+@@ -4,6 +4,17 @@
+ #include "mmvf.cuh"
+ #include "mmf.cuh"
+ #include "convert.cuh"
++#ifdef GPU_RA_PTX_BUILD
++#include "projection.hpp"
++#include <algorithm>
++#include <atomic>
++#include <cstdlib>
++#include <numeric>
++static std::atomic<std::uint64_t> projection_tiles{0};
++extern "C" GPU_RA_DEVICE_API std::uint64_t gpu_ra_projection_tiles() {
++    return projection_tiles.load(std::memory_order_relaxed);
++}
++#endif
+ 
+ template <typename T, typename type_acc, int ncols_dst, int block_size, bool has_fusion = false, bool is_multi_token_id = false>
+ static __global__ void mul_mat_vec_f(
+@@ -712,6 +723,30 @@
+         } break;
+         case GGML_TYPE_F16: {
+             const half * src0_d = (const half *) src0->data;
++#ifdef GPU_RA_PTX_BUILD
++            // Bound each long grid while retaining the original per-row MMVF and its stream.
++            // The same launch partition is used by the native and timed execution paths.
++            if (ncols_dst == 1 && ne02 == 1 && ne03 == 1 && ne12 == 1 &&
++                ne13 == 1 && ne2 == 1 && ne3 == 1 && !ids && !fusion && prec == GGML_PREC_F32 &&
++                ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
++                ggml_nbytes(src0) > projection_tile_bytes && nb01 <= projection_tile_bytes &&
++                std::getenv("GPU_RA_TILE_PROJECTIONS") != nullptr) {
++                const auto max_rows = projection_tile_bytes / nb01;
++                const auto rows_per_page_boundary = 4096 / std::gcd<std::size_t>(4096, nb01);
++                const auto aligned_rows = max_rows / rows_per_page_boundary * rows_per_page_boundary;
++                const auto tile_rows = static_cast<int64_t>(aligned_rows ? aligned_rows : max_rows);
++                for (int64_t first_row = 0; first_row < ne01; first_row += tile_rows) {
++                    const auto rows = std::min(ne01 - first_row, tile_rows);
++                    mul_mat_vec_f_cuda(src0_d + first_row * s01, src1_d, ids_d, fusion_local, dst_d + first_row,
++                        ne00, rows, ncols_dst, s01, stride_col_y, stride_col_dst,
++                        ne02, nchannels_y, nchannels_dst, s02, stride_channel_y, stride_channel_dst,
++                        ne03, ne3, s03, s13, s3, ids_stride, prec, ctx.stream());
++                    // Only the vocabulary-scale projection contributes to its launch audit.
++                    if (ne01 > 65535) projection_tiles.fetch_add(1, std::memory_order_relaxed);
++                }
++                break;
++            }
++#endif
+             mul_mat_vec_f_cuda(src0_d, src1_d, ids_d, fusion_local, dst_d, ne00, ne01, ncols_dst, s01, stride_col_y, stride_col_dst,
+                 ne02, nchannels_y, nchannels_dst, s02, stride_channel_y, stride_channel_dst,
+                 ne03,              ne3,           s03, s13,              s3,                 ids_stride, prec, ctx.stream());

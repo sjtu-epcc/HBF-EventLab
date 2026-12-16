@@ -42,6 +42,10 @@ void EventQueue::invoke(Event current) {
     active_phase_ = current.phase;
     has_executed_ = true;
     ++executed_; ++tick_events_;
+    if (observe_peaks_) {
+        peak_events_ = std::max(peak_events_, tick_events_);
+        peak_rounds_ = std::max(peak_rounds_, round_ + 1);
+    }
     executing_ = true;
     try { current.callback(); }
     catch (...) { executing_ = false; throw; }

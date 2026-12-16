@@ -81,6 +81,14 @@ For trace replay, use the [Accel-Sim build guide](integrations/simulated_gpu/REA
 to prepare the pinned simulator and build the bridge on Linux. Then follow the
 [GPT-2 replay guide](experiments/simulated_gpu/gpt2/README.md) for capture and replay commands.
 
+### Real GPU (optional)
+
+HBF_EVENTLAB_REAL_GPU defaults to OFF. The real-GPU platform integration and
+external byte delivery (ByteStore / RamStore / SsdStore) reside under
+integrations/real_gpu/. See the [real-GPU overview](integrations/real_gpu/README.md)
+and [online manual](integrations/real_gpu/docs/online/README.md) for configuration
+preflight, host bridge replay, and Linux CUDA execution.
+
 ### Configure and inspect a run
 
 On Linux, run:

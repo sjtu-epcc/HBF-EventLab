@@ -3,6 +3,8 @@
 #include <optional>
 
 namespace hbf_eventlab {
+// Media result is distinct from the Host status code.
+enum class ProgramOutcome { Success, FailedReusable, FailedUnusable };
 enum class WritePhase { Collecting, Ready, ProgramQueued, Programming };
 enum class AssemblyChange { Opened, Progress, PhaseChanged, Retired };
 // Value-only observation of a committed mutation. No second received bitmap,

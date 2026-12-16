@@ -2,10 +2,15 @@
 #include <algorithm>
 
 namespace hbf_eventlab {
+void DeviceDriver::selected(CommandKey key,SourceIdentity source) {
+    next_selection_=checked_add(next_selection_,1);
+    statistics_sink_->observe(StatReadSourceSelected{key,next_selection_,events_.now(),host_unit_bytes,std::move(source)});
+}
 void DeviceDriver::set_statistics_sink(IStatisticsSink& sink) {
     if(next_attempt_||statistics_sink_)throw std::logic_error("attach Device statistics once before handoff");
     writes_.set_statistics_sink(sink);
     statistics_sink_=&sink;
+    reads_.source_selected_=[this](CommandKey key,SourceIdentity source){selected(key,std::move(source));};
     for(ChannelId ch=0;ch<channels_.size();++ch)
         channels_[ch]->window.set_release_observer([this,ch](const DispatchBatch& batch,ReadReleaseReason reason,Tick first,Tick due,Tick at) {
             StatReadWindowReleased event{ch,{},reason,first,due,at};
@@ -313,7 +318,10 @@ bool DeviceDriver::try_cache(Transaction& t) {
     const auto id=t.id.value;
     schedule(after(events_.now(),config_.media_timing.cache_access),EventPhase::Completion,[this,id,c] {
         auto& tx=transactions_.at(id);
-        reads_.serve_cached(c,std::move(*tx.cache_result)); tx.cache_result.reset();
+        const auto fill=statistics_sink_ ? std::optional<CacheFill>(cache_.identity(tx.cache_result->id())) : std::nullopt;
+        if(reads_.serve_cached(c,std::move(*tx.cache_result)) && fill)
+            selected({c.channel,c.command},CacheSourceIdentity{*fill,tx.target->byte_offset});
+        tx.cache_result.reset();
         tx.cache_pending=false; clear_read_candidate(tx); notify_sense_order(tx);
         notify_cache(bank_of(*tx.target)); request_pump(c.channel);
     });
@@ -464,6 +472,8 @@ void DeviceDriver::execute_media(ChannelId ch) {
             emit("erase-issue",ch,ticket,choice.view.target);
             schedule(after(events_.now(),config_.media_timing.erase),EventPhase::Completion,[this,op=*operation,bank,ticket] {
                 cache_.invalidate(op.physical); writes_.finish_erase(op.id);
+                if(statistics_sink_)statistics_sink_->observe(StatBlockErased{
+                    op.physical,media_.erase_count(op.physical),events_.now()});
                 runtime_.release(bank,ticket);
                 if(statistics_sink_)statistics_sink_->observe(StatBankOperationFinished{ticket,events_.now()});
                 notify_bank(bank); notify_cache(bank);
@@ -473,6 +483,9 @@ void DeviceDriver::execute_media(ChannelId ch) {
             const auto operation=writes_.issue_program(*choice.program);
             if(!operation) {runtime_.release(bank,ticket);throw std::logic_error("program readiness changed during commit");}
             if(statistics_sink_)statistics_sink_->observe(StatBankOperationStarted{ticket,MediaOperationKind::Program,operation->physical,events_.now()});
+            if(statistics_sink_)statistics_sink_->observe(StatProgramTransition{
+                operation->id,operation->dlu,operation->context,operation->physical,
+                media_.erase_count(block_of(operation->physical)),events_.now(),std::nullopt});
             ++stats_.programs; emit("program-issue",ch,ticket,operation->physical);
             schedule(after(events_.now(),config_.media_timing.program),EventPhase::Completion,[this,op=*operation,bank,ticket] {
                 const auto outcome=outcome_(op);
@@ -480,6 +493,10 @@ void DeviceDriver::execute_media(ChannelId ch) {
                 if(outcome==ProgramOutcome::Success) cache_.invalidate_page(op.physical);
                 else cache_.invalidate(block_of(op.physical));
                 writes_.finish_program(op.id,outcome);
+                if(statistics_sink_)statistics_sink_->observe(StatProgramTransition{
+                    op.id,op.dlu,op.context,op.physical,media_.erase_count(block_of(op.physical)),events_.now(),outcome});
+                if(statistics_sink_ && outcome==ProgramOutcome::Success)
+                    statistics_sink_->observe(StatPageProgrammed{op.dlu,op.physical,media_.erase_count(block_of(op.physical)),events_.now()});
                 runtime_.release(bank,ticket);
                 if(statistics_sink_)statistics_sink_->observe(StatBankOperationFinished{ticket,events_.now()});
                 notify_bank(bank); notify_cache(bank);
@@ -491,6 +508,9 @@ void DeviceDriver::execute_media(ChannelId ch) {
             auto result=cache_.pin_fill(*fill,choice.view.target.byte_offset);
             const auto operation=reads_.issue_reserved(*choice.read,std::move(result));
             if(!operation) {cache_.cancel_fill(*fill);runtime_.release(bank,ticket);continue;}
+            if(statistics_sink_)
+                this->selected({operation->channel,operation->command},NandSourceIdentity{operation->physical,
+                    media_.erase_count(block_of(operation->physical)),operation->id,media_.read(operation->physical)!=nullptr,*fill});
             auto& tx=transactions_.at(choice.transaction); remove_window(tx); clear_read_candidate(tx); notify_sense_order(tx);
             if(statistics_sink_)statistics_sink_->observe(StatBankOperationStarted{ticket,MediaOperationKind::Read,operation->physical,events_.now()});
             observe_served_page(tx,operation->physical);

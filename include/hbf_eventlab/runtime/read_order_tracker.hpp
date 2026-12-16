@@ -1,11 +1,12 @@
 #pragma once
+#include "hbf_eventlab/common/read_source.hpp"
 #include "hbf_eventlab/common/host_protocol.hpp"
 #include <deque>
 #include <map>
 #include <optional>
 
 namespace hbf_eventlab {
-using CommandKey = std::pair<ChannelId,CommandId>;
+
 // Delivery ordering, not data storage. A group can contain different pages.
 // Absent group means unordered; axi_id is not implicitly reinterpreted as a group.
 class ReadOrderTracker {

@@ -41,17 +41,19 @@ int main(int argc,char** argv){try{
     if(mode=="remap") {
         constexpr std::uint64_t capacity=32ULL<<20;
         for(auto stripe:{64U,128U,256U,512U,1024U,2048U,4096U}) {
-            for(auto name:{"identity","c10","c11","c10_b11","channel_xor22"}) {
+            for(auto name:{"identity","c10","c11","c12","c10_b11","channel_xor22"}) {
                 const auto mapping=parse_gpu_remap(name);
                 GpuRemappedInterleaver inter(16,capacity/16,stripe,mapping);
                 for(std::uint64_t a=0;a<capacity;a+=64) {
                     auto p=a/4096;
                     if(mapping==GpuRemap::C10 || mapping==GpuRemap::C10B11) p^=(a>>22)&1;
                     if(mapping==GpuRemap::C11) p^=(a>>23)&1;
+                    if(mapping==GpuRemap::C12) p^=(a>>24)&1;
                     if(mapping==GpuRemap::C10B11) p^=((a>>23)&1)<<10;
                     auto byte=p*4096+(a%4096);
                     if(mapping==GpuRemap::ChannelXor22 && ((a>>22)&1)) byte^=stripe;
                     auto got=inter.map(GlobalByteAddress{a});
+                    check(inter.inverse(got).value==a,"GPU inverse remap mismatch");
                     check(got.channel==(byte/stripe)%16 &&
                           got.local.value==byte/(16*stripe)*stripe+byte%stripe,"GPU remap mismatch");
                 }

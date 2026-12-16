@@ -34,6 +34,9 @@ public:
     std::uint64_t round() const { return round_; }
     std::uint64_t executed() const { return executed_; }
     std::uint64_t executed_this_tick() const { return tick_events_; }
+    // GPU_RA interval diagnostics. Enabling observation does not affect scheduling.
+    void reset_observed_peaks() { peak_events_ = peak_rounds_ = 0; observe_peaks_ = true; }
+    std::pair<std::uint64_t,std::uint64_t> observed_peaks() const { return {peak_events_, peak_rounds_}; }
     bool settling_deadlines() const { return settling_; }
     bool tick_started() const { return has_executed_ || !settlement_.empty(); }
     std::size_t pending() const { return live_.size(); }
@@ -51,6 +54,8 @@ private:
     void invoke(Event);
     Tick now_;
     std::uint64_t next_id_ = 0, round_ = 0, executed_ = 0, tick_events_ = 0;
+    std::uint64_t peak_events_=0, peak_rounds_=0;
+    bool observe_peaks_=false;
     bool executing_ = false, has_executed_ = false, settling_ = false;
     EventPhase active_phase_ = EventPhase::Completion;
     EventLimits limits_;

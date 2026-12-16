@@ -57,6 +57,8 @@ public:
     std::size_t parent_count() const { return parents_.size(); }
 private:
     friend class DeviceDriver;
+    void selected_pending(const HostCommand&);
+    std::function<void(CommandKey,SourceIdentity)> source_selected_;
     std::function<void(ChannelId,CommandId)> response_ready_;
     friend struct ReadPathTestAccess;
     struct Result { ReadStatus status; ReadRestrictionReason restriction=ReadRestrictionReason::None; };

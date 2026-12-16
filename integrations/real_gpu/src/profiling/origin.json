@@ -1,0 +1,12 @@
+{
+  "origin_commit": "082e41bfc3926e6d0085b4c37ed01ca15c4359a4",
+  "verified_source": "platform/matrix.cpp",
+  "source_blob": "fdcd07ff1ba3788e6d5a55c291fe8215f8457658",
+  "source_sha256": "45d61633a622ae83fd484099bc4fcb2deb46f023fefac0f662051abb9e6ff643",
+  "lineage": [
+    {"origin": "Activity::begin / Activity::end, allocate / collect", "current": "src/profiling/activity.cpp", "changes": "Framework-owned sync, dynamic CUPTI identity, isolated callbacks, versioned Kernel/Memcpy/Memset decoder and checked interval union."},
+    {"origin": "MatrixGraph::callback / segment / boundary", "current": "src/matrix/matrix.cpp", "changes": "Actual gap/node/tail boundaries from the same scheduler feed raw sample rows."},
+    {"origin": "run: table.empty / segments_sha256 / identity", "current": "src/profiling/calibration.cpp", "changes": "Explicit and first-use commands share the same acquire_profile function, excluded warmup, three samples, per-boundary median, profile I/O and identity checks."}
+  ],
+  "verification": "scripts/verify-platform.ps1 PLAT-P2-COLLECTOR invokes both installed entries in distinct processes and compares their identity, row counts and full numerical witnesses."
+}
