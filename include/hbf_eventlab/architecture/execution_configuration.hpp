@@ -35,6 +35,7 @@ struct ReadDispatchConfiguration {
     Tick wait{10000}; // 0 releases without an accumulation delay
     std::size_t threshold=32; // 0 disables count trigger; timer/Batch remain active
 };
+enum class CacheAllocation { EarlyEviction, EarlyReservation };
 enum class SenseOrder { Accepted, ReadyRound };
 struct ExecutionConfiguration {
     MediaTimingConfiguration media_timing;
@@ -47,6 +48,7 @@ struct ExecutionConfiguration {
     // The OCP HBF profile uses two cache pages per Bank. Other counts are
     // an EventLab research extension outside the spec-defined cache model.
     std::uint32_t bank_cache_pages_per_bank=2;
+    CacheAllocation cache_allocation=CacheAllocation::EarlyEviction;
     void validate(const StaticDeviceDescription&) const;
 };
 } // namespace hbf_eventlab

@@ -214,7 +214,7 @@
 | [ADR-LOOP-R04](#adr-loop-r04) | 同 Bank 的 sense 顺序由正式接受序或就绪轮次确定。 | 同 Bank 保序由规范规定，排序起点由模型选择 | 行为要求与模型参数 | 已实现 |
 | [ADR-LOOP-R05](#adr-loop-r05) | 每Bank两个页Cache；合法命中不等待读窗口，发射sense前再次查Cache。 | 双缓存和及时命中服务：直接规定；查询流水组织：受规范约束，机制未指定 | 行为要求；实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R06](#adr-loop-r06) | Cache替换仅选择未填充、未被结果引用的槽，无效槽优先，随后选最久未用。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
-| [ADR-LOOP-R07](#adr-loop-r07) | sense必须先有Cache目的槽；完成释放Bank，结果经有限Egress交接后才释放Cache引用。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07](#adr-loop-r07) | Sense 发射时预留目的槽，填充完成释放 Bank，Cache 引用保护到 Egress 交接。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R08](#adr-loop-r08) | erase/program/failure/remap改变介质时失效Cache标签，但保留受保护的已确定结果。 | 受规范约束，机制未指定 | 实现机制；实现保障 | 已实现于当前子集；V1 |
 | [ADR-LOOP-W01](#adr-loop-w01) | 每UCIe channel一个读累积窗口，可覆盖其下多个Die/Bank。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-W02](#adr-loop-w02) | 接受B立即关闭截至自身的当前集合；已转发或0xA的有效B也触发边界，NotTaken/未接受无副作用。 | 规范歧义或未明确边界下的项目解释 | 行为要求（项目解释）；实现机制 | 已实现于当前子集；V2 |
@@ -2156,15 +2156,15 @@
 | 规范依据／无直接依据说明 | §5.3.1(7)的双缓存及第三页可能驱逐背景；替换算法未指定。 |
 | 关联要求／条目 | REQ-READDISPATCH；REQ-MODEL；[ADR-LOOP-R05](#adr-loop-r05)；[ADR-LOOP-R07](#adr-loop-r07) |
 | 选择理由 | 避免UCIe拥塞时覆盖尚未移交的读结果；稳定地选一个可替换槽。 |
-| 模型假设／参数依据 | age为访问序号；refs保护与tag有效性分开。 |
+| 模型假设／参数依据 | age 为访问序号。Refs 与标签有效性分开。默认 `early_eviction` 在 Sense 开始即驱逐。`early_reservation` 固定同一个受害槽，Sense 完成才关闭旧标签。已命中的引用仍可读取原字节，全部交接后才复用。规范未指定这两个时刻。 |
 | 实现位置（函数／成员） | [std::optional<CacheFill> BankCache::begin_fill](../src/runtime/bank_cache.cpp#L18)；[ReadResultLease BankCache::reference](../src/runtime/bank_cache.cpp#L48) |
-| 验证测试与覆盖 | TX拥塞使受引用槽不可覆盖；失效后旧结果仍可读。未比较LRU优劣。<br>[Device：tx_cache_pressure](../CMakeLists.txt#L158)；[Device：cache_pin_invalidation](../CMakeLists.txt#L160) |
+| 验证测试与覆盖 | TX拥塞使受引用槽不可覆盖；失效后旧结果仍可读。另见 [victim_visibility、victim_handoff](../tests/device.cpp)，验证两种可见期及延迟交接。未比较 LRU 优劣。<br>[Device：tx_cache_pressure](../CMakeLists.txt#L158)；[Device：cache_pin_invalidation](../CMakeLists.txt#L160) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
 | 已知限制 | 当前替换算法硬编码，无独立CacheReplacementPolicy接口，不能标为已可替换策略；相对其他算法的收益和选择依据尚未比较验证。 |
 
 <a id="adr-loop-r07"></a>
 
-#### ADR-LOOP-R07｜sense必须先有Cache目的槽；完成释放Bank，结果经有限Egress交接后才释放Cache引用。
+#### ADR-LOOP-R07｜Sense 发射时预留目的槽，填充完成释放 Bank，Cache 引用保护到 Egress 交接。
 
 | 字段 | 记录 |
 |---|---|

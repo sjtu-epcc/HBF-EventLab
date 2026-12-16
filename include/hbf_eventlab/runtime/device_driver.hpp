@@ -17,13 +17,14 @@ struct DeviceActivity {
     std::size_t unsettled_transfers=0, ingress=0, in_flight_requests=0, outstanding=0,
                 pending_dlus=0, bank_operations=0, waiting_erases=0, window_reads=0,
                 queued_reads=0, egress=0, in_flight_responses=0, feedback_events=0,
-                protected_cache_slots=0, filling_cache_slots=0, scheduled_driver_events=0, queued_wakeups=0;
+                pending_fills=0, protected_cache_slots=0, filling_cache_slots=0, scheduled_driver_events=0, queued_wakeups=0;
     bool drained() const;
 };
 struct DeviceStatistics {
     std::uint64_t handoffs=0, request_transfers=0, accepted=0, delivered=0,
                   senses=0, cache_hits=0, programs=0, erases=0, window_batches=0,
-                  cache_blocked=0, ingress_attempts=0;
+                  cache_blocked=0, ingress_attempts=0, reserved_hits=0,
+                  fill_waits=0, fill_wait_ps=0, fills_completed=0;
 };
 struct DeviceTrace {
     const char* action;
@@ -98,6 +99,17 @@ private:
         bool egress_in_path=false;
         std::optional<DeviceResponse> delivered;
     };
+    struct PendingFill {
+        ReadOperation operation;
+        CacheFill slot;
+        std::unique_ptr<PageData> snapshot;
+        std::optional<Tick> blocked_at;
+        std::optional<WaitId> wait;
+        bool invalidated=false;
+    };
+    std::map<BankKey,std::map<std::uint64_t,PendingFill>> fills_;
+    void sense_done(BankKey,std::uint64_t);
+    void try_fill(BankKey,std::uint64_t);
     struct Channel {
         Channel(BufferCapacity c,const IReadDispatchPolicy& policy):rx(c),window(policy) {}
         BufferBudget rx;

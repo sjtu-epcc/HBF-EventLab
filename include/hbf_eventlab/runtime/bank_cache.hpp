@@ -14,9 +14,13 @@ public:
     bool contains(PhysicalNandAddress) const;
     bool can_fill(BankKey) const;
     std::optional<CacheFill> begin_fill(PhysicalNandAddress,const PageData*);
+    // A reservation excludes competing fills but leaves the old tag readable until close.
+    std::optional<CacheFill> reserve_victim(BankKey);
+    void close_victim(CacheFill);
+    std::optional<CacheFill> replace_reserved(CacheFill,PhysicalNandAddress,const PageData*);
     void finish_fill(CacheFill);
     void cancel_fill(CacheFill);
-    std::optional<ReadResultLease> pin(PhysicalNandAddress);
+    std::optional<ReadResultLease> pin(PhysicalNandAddress,bool* reserved_hit=nullptr);
     ReadResultLease pin_fill(CacheFill,std::uint32_t byte_offset);
     void invalidate(PhysicalBlockKey) noexcept;
     void invalidate_page(PhysicalNandAddress) noexcept;
@@ -37,7 +41,7 @@ private:
         Generation generation{};
         std::uint64_t age=0;
         std::size_t references=0;
-        bool filling=false, fill_valid=false;
+        bool reserved=false, closed=false, filling=false, fill_valid=false;
     };
     struct Ref { CacheFill slot; std::uint32_t fragment; };
     Slot& get(CacheFill);

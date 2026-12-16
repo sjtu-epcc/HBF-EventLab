@@ -322,6 +322,48 @@ void cache_capacity_configuration() {
         check(f.device.statistics().senses==(pages<3?4u:3u),"same-Bank reuse follows configured capacity");
     }
 }
+void victim_visibility() {
+    for(auto mode:{CacheAllocation::EarlyEviction,CacheAllocation::EarlyReservation}) {
+        ExecutionConfiguration c;
+        c.cache_allocation=mode;
+        c.read_dispatch.wait=Tick{0};
+        Fixture f(c);
+        f.warm({},3);
+        for(auto page:{0u,1u}) { f.send(f.tx(Op::Read,{},page)); f.run(); }
+        auto miss=f.send(f.tx(Op::Read,{},2));
+        auto old=f.send(f.tx(Op::Read));
+        f.run();
+        const bool reserved=mode==CacheAllocation::EarlyReservation;
+        check(f.device.statistics().senses==(reserved?3u:4u),"old page visibility during sense");
+        check(f.device.statistics().reserved_hits==(reserved?1u:0u),"hits on the actual victim only");
+        check(f.rr(old).data==DataToken{100} && f.rr(miss).data==DataToken{102},"no cross-generation bytes");
+        check(f.device.statistics().fill_waits==0,"short hit drained before overwrite");
+    }
+}
+void victim_handoff() {
+    ExecutionConfiguration c;
+    c.cache_allocation=CacheAllocation::EarlyReservation;
+    c.read_dispatch.wait=Tick{0};
+    c.media_timing.cache_access=Tick{250000};
+    Fixture f(c);
+    f.warm({},3);
+    for(auto page:{0u,1u}) { f.send(f.tx(Op::Read,{},page)); f.run(); }
+    f.trace.clear();
+    auto miss=f.send(f.tx(Op::Read,{},2));
+    auto hit=f.send(f.tx(Op::Read));
+    while(!f.count("fill-wait")) check(f.events.run_next(),"old result pins closed victim");
+    check(!f.device.cache().contains({0,0,0,0,0,0}),"closed victim cannot receive more hits");
+    check(f.device.activity().pending_fills==1 && f.device.activity().bank_operations==1,"Bank retains blocked fill");
+    auto later=f.send(f.tx(Op::Read));
+    f.run();
+    const auto& s=f.device.statistics();
+    check(s.fill_waits==1 && s.reserved_hits==1 && s.senses==4,"later read must miss");
+    check(s.fill_wait_ps>0 && f.moment("cache-fill").value==f.moment("sense-finish").value+s.fill_wait_ps,
+          "wait duration counts only the interval with a closed victim");
+    check(f.moment("egress-ready")==f.moment("cache-fill"),"retry at Egress handoff");
+    check(f.rr(hit).data==DataToken{100} && f.rr(miss).data==DataToken{102} &&
+          f.rr(later).data==DataToken{100},"preserve protected old results");
+}
 void teardown() {
     EventQueue q;{
         auto d=std::make_unique<DeviceDriver>(profile(),ExecutionConfiguration{},q);
@@ -554,7 +596,8 @@ int main(int argc,char**argv) {
         {"pending_tx_full",pending_tx_full},{"rejected_batch_no_effect",rejected_batch_no_effect},{"ingress_bypass",ingress_bypass},
         {"fault_fanout",fault_fanout},{"replacement_replay",replacement_replay},{"remap_cache",remap_cache},
         {"duplicate_handoff",duplicate_handoff},{"response_feedback",response_feedback},{"configuration",configuration},
-        {"cache_pin_invalidation",cache_pin_invalidation},{"cache_capacity",cache_capacity_configuration},{"teardown",teardown},{"unsupported",unsupported},
+        {"cache_pin_invalidation",cache_pin_invalidation},{"cache_capacity",cache_capacity_configuration},
+        {"victim_visibility",victim_visibility},{"victim_handoff",victim_handoff},{"teardown",teardown},{"unsupported",unsupported},
         {"policies",policies},{"invalid_policy",invalid_policy},{"link_latency",link_latency},
         {"pending_recheck",pending_recheck},{"deadline_link_boundary",deadline_link_boundary}};
     try {

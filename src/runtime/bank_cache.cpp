@@ -15,23 +15,44 @@ bool BankCache::contains(PhysicalNandAddress a) const {
 }
 bool BankCache::can_fill(BankKey b) const {
     const auto it=banks_.find(b); if(it==banks_.end()) return true;
-    for(const auto& s:it->second) if(!s.filling && !s.references) return true;
+    for(const auto& s:it->second) if(!s.reserved && !s.filling && !s.references) return true;
     return false;
 }
 std::optional<CacheFill> BankCache::begin_fill(PhysicalNandAddress a,const PageData* page) {
-    auto& slots=banks_.try_emplace(bank_of(a),pages_per_bank_).first->second;
+    auto f=reserve_victim(bank_of(a));
+    if(!f) return {};
+    close_victim(*f);
+    return replace_reserved(*f,a,page);
+}
+std::optional<CacheFill> BankCache::reserve_victim(BankKey bank) {
+    auto& slots=banks_.try_emplace(bank,pages_per_bank_).first->second;
     std::optional<std::uint32_t> victim;
     for(std::uint32_t i=0;i<slots.size();++i) {
-        const auto& s=slots[i]; if(s.filling || s.references) continue;
+        const auto& s=slots[i]; if(s.reserved || s.filling || s.references) continue;
         if(!victim || (!s.tag && slots[*victim].tag) ||
            (s.tag.has_value()==slots[*victim].tag.has_value() && s.age<slots[*victim].age)) victim=i;
     }
     if(!victim) return {};
     auto& s=slots[*victim]; s.generation=Generation{checked_add(s.generation.value,1)};
+    s.reserved=true;
+    return CacheFill{bank,*victim,s.generation};
+}
+void BankCache::close_victim(CacheFill f) {
+    auto& s=get(f);
+    if(!s.reserved || s.closed) throw std::logic_error("invalid Cache reservation");
+    s.closed=true;
+    s.tag.reset(); // Old leases still own the bytes. No new hits may prolong the wait.
+}
+std::optional<CacheFill> BankCache::replace_reserved(CacheFill f,PhysicalNandAddress a,const PageData* page) {
+    auto& s=get(f);
+    if(!s.reserved || !s.closed || bank_of(a)<f.bank || f.bank<bank_of(a))
+        throw std::logic_error("wrong Cache reservation");
+    if(s.references) return {};
+    s.reserved=s.closed=false;
     s.tag=a; s.tag->byte_offset=0; s.filling=true; ++filling_; s.fill_valid=page!=nullptr;
     if(page) s.data=*page;
     s.age=checked_add(age_,1); age_=s.age;
-    return CacheFill{bank_of(a),*victim,s.generation};
+    return f;
 }
 BankCache::Slot& BankCache::get(CacheFill f) {
     auto& s=banks_.at(f.bank).at(f.slot);
@@ -59,12 +80,14 @@ ReadResultLease BankCache::reference(CacheFill f,std::uint32_t offset) {
 ReadResultLease BankCache::pin_fill(CacheFill f,std::uint32_t offset) {
     if(!get(f).filling) throw std::logic_error("not a fill"); return reference(f,offset);
 }
-std::optional<ReadResultLease> BankCache::pin(PhysicalNandAddress a) {
+std::optional<ReadResultLease> BankCache::pin(PhysicalNandAddress a,bool* reserved_hit) {
     auto it=banks_.find(bank_of(a)); if(it==banks_.end()) return {};
     for(std::uint32_t i=0;i<it->second.size();++i) {
         const auto& s=it->second[i];
-        if(!s.filling && s.tag && same_page(*s.tag,a))
+        if(!s.filling && s.tag && same_page(*s.tag,a)) {
+            if(reserved_hit) *reserved_hit=s.reserved;
             return reference({bank_of(a),i,s.generation},a.byte_offset);
+        }
     }
     return {};
 }
@@ -95,7 +118,7 @@ void BankCache::invalidate_all() noexcept {
 }
 std::size_t BankCache::used_bytes() const {
     std::size_t n=0; for(const auto& b:banks_) for(const auto& s:b.second)
-        if(s.tag || s.filling || s.references) n+=dlu_bytes;
+        if(s.tag || s.reserved || s.filling || s.references) n+=dlu_bytes;
     return n;
 }
 } // namespace hbf_eventlab

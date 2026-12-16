@@ -210,16 +210,15 @@ std::optional<ReadOperation> ReadPath::issue_reserved(ReadCandidate c, ReadResul
     }
     return issue_impl(c,std::move(*reserved));
 }
-std::optional<ReadOperation> ReadPath::issue_impl(ReadCandidate c, ReadResultLease reserved) {
+std::optional<ReadOperation> ReadPath::issue_impl(ReadCandidate c,std::optional<ReadResultLease> data) {
     auto& p=parents_.at({c.channel,c.command});
     const auto id=ReadOperationId{checked_add(next_operation_,1)};
-    std::optional<ReadResultLease> data(std::move(reserved));
     auto address=capacity_.pin_read(p.command.address,*p.guard);
     if (!address) {release_result(data,c.channel);return {};}
     const auto* page=media_.read(address->physical()); // Functional sampling at ISSUE, never submit.
     Result result{page?ReadStatus::Success:ReadStatus::UnwrittenPage};
-    if (page) data->store(page->at(address->physical().byte_offset/host_unit_bytes));
-    else release_result(data,c.channel);
+    if (page && data) data->store(page->at(address->physical().byte_offset/host_unit_bytes));
+    else if (!page) release_result(data,c.channel);
     ReadOperation operation{id,c.channel,c.command,address->physical(),p.command.axi_id,p.command.read_hint};
     reads_.emplace(id,Active{operation,result,std::move(data),std::move(address)});
     if (p.wait) { admission_.notifications().cancel(*p.wait); p.wait.reset(); }
@@ -255,6 +254,11 @@ std::optional<ReadResponse> ReadPath::response(ChannelId ch,CommandId id) const 
 }
 std::vector<ReadOperation> ReadPath::pending_reads() const {
     std::vector<ReadOperation> out; for (const auto& r:reads_) out.push_back(r.second.operation); return out;
+}
+void ReadPath::bind_fill(ReadOperationId id,ReadResultLease data) {
+    auto& active=reads_.at(id);
+    if(active.data) throw std::logic_error("read result already bound");
+    if(active.result.status==ReadStatus::Success) active.data.emplace(std::move(data));
 }
 void ReadPath::finish_read(ReadOperationId id) {
     const auto it=reads_.find(id); if (it==reads_.end()) throw std::logic_error("unknown/stale read operation");

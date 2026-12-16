@@ -83,7 +83,9 @@ private:
         std::optional<ReadResultLease> data;
         std::shared_ptr<ResolvedAddressLease> address;
     };
-    std::optional<ReadOperation> issue_impl(ReadCandidate, ReadResultLease);
+    std::optional<ReadOperation> issue_impl(ReadCandidate,std::optional<ReadResultLease>);
+    // Only the driver may defer result binding. It owns a bounded destination.
+    void bind_fill(ReadOperationId,ReadResultLease);
     Observation observe(const HostCommand&) const;
     Parent& accept_parent(const HostCommand&);
     bool valid(ReadCandidate) const;

@@ -40,11 +40,15 @@ void parse_override(){
 void bank_cache_configuration(){
     auto c=parse("[execution.bank_cache]\npages_per_bank=4\n");
     check(resolve_configuration(c).values().execution.bank_cache_pages_per_bank==4,"configured BankCache page count");
+    check(c.execution.cache_allocation==CacheAllocation::EarlyEviction,"default early eviction");
+    rejects([&]{apply_configuration_override(c,"execution.bank_cache.allocation","guess");},"allocation");
+    apply_configuration_override(c,"execution.bank_cache.allocation","early_reservation");
     apply_configuration_override(c,"execution.bank_cache.pages_per_bank","8");
     std::ostringstream effective;
     write_effective_configuration(effective,resolve_configuration(c));
     check(resolve_configuration(parse(effective.str())).values().execution.bank_cache_pages_per_bank==8,
           "BankCache override survives effective config roundtrip");
+    check(parse(effective.str()).execution.cache_allocation==CacheAllocation::EarlyReservation,"allocation roundtrip");
     apply_configuration_override(c,"execution.bank_cache.pages_per_bank","0");
     rejects([&]{resolve_configuration(c);},"execution.bank_cache.pages_per_bank");
 }

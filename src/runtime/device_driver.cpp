@@ -25,7 +25,7 @@ PhysicalNandAddress page_address(PhysicalBlockKey b) { return {b.channel,b.die,b
 bool DeviceActivity::drained() const {
     return !(unsettled_transfers || ingress || in_flight_requests || outstanding || pending_dlus ||
         bank_operations || waiting_erases || window_reads || queued_reads || egress || in_flight_responses || feedback_events ||
-        protected_cache_slots || filling_cache_slots || scheduled_driver_events || queued_wakeups);
+        pending_fills || protected_cache_slots || filling_cache_slots || scheduled_driver_events || queued_wakeups);
 }
 DeviceDriver::DeviceDriver(StaticDeviceDescription d,ExecutionConfiguration c,EventQueue& e,
         std::unique_ptr<INandSchedulingPolicy> nand,std::unique_ptr<IUcieArbitrationPolicy> link,
@@ -66,6 +66,8 @@ DeviceDriver::DeviceDriver(StaticDeviceDescription d,ExecutionConfiguration c,Ev
     writes_.response_ready_=response_ready;
 }
 DeviceDriver::~DeviceDriver() {
+    for(auto& bank:fills_) for(auto& entry:bank.second)
+        if(entry.second.wait) signals_.cancel(*entry.second.wait);
     for(auto id:events_owned_) events_.cancel(id);
     for(auto& ch:channels_) if(ch->response_wait) signals_.cancel(*ch->response_wait);
     for(auto& item:transactions_) if(item.second.wait) signals_.cancel(*item.second.wait);
@@ -303,7 +305,9 @@ bool DeviceDriver::try_cache(Transaction& t) {
     if(probe.state==ProbeState::Blocked) { wait(t,probe.waits); return false; }
     if(probe.state!=ProbeState::Ready) return false;
     t.target=probe.target;
-    auto result=cache_.pin(*probe.target); if(!result) return false;
+    bool reserved=false;
+    auto result=cache_.pin(*probe.target,&reserved); if(!result) return false;
+    if(reserved) ++stats_.reserved_hits;
     observe_served_page(t,*probe.target);
     t.cache_result=std::move(result); t.cache_pending=true;
     channels_[c.channel]->reads_to_check.erase(t.id.value);
@@ -486,22 +490,27 @@ void DeviceDriver::execute_media(ChannelId ch) {
                 emit("program-finish",bank.channel,ticket,op.physical); request_pump(bank.channel);
             });
         } else {
-            auto fill=cache_.begin_fill(choice.view.target,media_.read(choice.view.target));
-            if(!fill) {runtime_.release(bank,ticket);throw std::logic_error("Cache readiness changed during commit");}
-            auto result=cache_.pin_fill(*fill,choice.view.target.byte_offset);
-            const auto operation=reads_.issue_reserved(*choice.read,std::move(result));
-            if(!operation) {cache_.cancel_fill(*fill);runtime_.release(bank,ticket);continue;}
+            // Recheck before acquiring a physical lease. No event can intervene here.
+            if(reads_.probe(*choice.read,false).state!=ProbeState::Ready) {
+                runtime_.release(bank,ticket); continue;
+            }
+            const auto operation=reads_.issue_impl(*choice.read,std::nullopt);
+            if(!operation) {runtime_.release(bank,ticket);continue;}
+            const auto* page=media_.read(operation->physical);
+            const bool evict=config_.cache_allocation==CacheAllocation::EarlyEviction;
+            auto slot=evict ? cache_.begin_fill(operation->physical,page) : cache_.reserve_victim(bank);
+            if(!slot) throw std::logic_error("Cache readiness changed during commit");
+            PendingFill pending{*operation,*slot,nullptr,{},{},false};
+            if(evict) reads_.bind_fill(operation->id,cache_.pin_fill(*slot,operation->physical.byte_offset));
+            else if(page) pending.snapshot=std::make_unique<PageData>(*page);
+            fills_[bank].emplace(ticket,std::move(pending));
             auto& tx=transactions_.at(choice.transaction); remove_window(tx); clear_read_candidate(tx); notify_sense_order(tx);
             if(statistics_sink_)statistics_sink_->observe(StatBankOperationStarted{ticket,MediaOperationKind::Read,operation->physical,events_.now()});
             observe_served_page(tx,operation->physical);
             if(statistics_sink_)statistics_sink_->observe(StatReadServed{tx.id,ReadServiceKind::Sense,ticket,events_.now()});
             ++stats_.senses; emit("sense-issue",ch,ticket,operation->physical);
-            schedule(after(events_.now(),config_.media_timing.sense),EventPhase::Completion,[this,op=*operation,fill=*fill,bank,ticket] {
-                cache_.finish_fill(fill); reads_.finish_read(op.id);
-                runtime_.release(bank,ticket);
-                if(statistics_sink_)statistics_sink_->observe(StatBankOperationFinished{ticket,events_.now()});
-                notify_bank(bank); notify_cache(bank);
-                emit("sense-finish",bank.channel,ticket,op.physical); request_pump(bank.channel);
+            schedule(after(events_.now(),config_.media_timing.sense),EventPhase::Completion,[this,bank,ticket] {
+                sense_done(bank,ticket);
             });
         }
     }
@@ -620,6 +629,7 @@ void DeviceDriver::deliver(std::uint64_t id) {
 DeviceActivity DeviceDriver::activity() const {
     DeviceActivity a;
     a.unsettled_transfers=transactions_.size(); a.outstanding=admission_.total_outstanding();
+    for(const auto& bank:fills_) a.pending_fills+=bank.second.size();
     a.protected_cache_slots=cache_.protected_slots(); a.filling_cache_slots=cache_.filling_slots();
     a.scheduled_driver_events=events_owned_.size(); a.queued_wakeups=signals_.queued_wakeups();
     a.bank_operations=runtime_.active(); a.waiting_erases=writes_.waiting_erases(); a.queued_reads=reads_.waiting();
@@ -635,7 +645,10 @@ void DeviceDriver::declare_discardable(ChannelId ch,std::uint64_t z) { capacity_
 bool DeviceDriver::quiesce_pair(ChannelId ch,std::uint64_t a,std::uint64_t b) { return capacity_.quiesce_pair(ch,a,b); }
 void DeviceDriver::cancel_quiesce(ChannelId ch,std::uint64_t a,std::uint64_t b) { capacity_.cancel_quiesce(ch,a,b); request_pump(ch); }
 RemapResult DeviceDriver::commit_swap(ChannelId ch,std::uint64_t a,std::uint64_t b) {
-    const auto result=capacity_.commit_swap(ch,a,b,[this]{cache_.invalidate_all();});
+    const auto result=capacity_.commit_swap(ch,a,b,[this]{
+        cache_.invalidate_all();
+        for(auto& bank:fills_) for(auto& entry:bank.second) entry.second.invalidated=true;
+    });
     if(result==RemapResult::Applied) { request_pump(ch); emit("zone-swap",ch,0); }
     return result;
 }

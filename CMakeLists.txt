@@ -24,6 +24,7 @@ add_library(hbf_eventlab
     src/architecture/execution_configuration.cpp
     src/runtime/bank_cache.cpp
     src/runtime/device_driver.cpp
+    src/runtime/read_pipeline.cpp
     src/architecture/device_description.cpp
     src/policies/reference_address_layout.cpp
     src/policies/round_robin_interleaver.cpp
@@ -321,7 +322,7 @@ if(BUILD_TESTING)
             window_batch_timer window_threshold window_channel_isolation batch_pending batch_missing cache_hit
             miss_becomes_hit ordered_pages ordered_error pending_order_diagnostic tx_cache_pressure cache_rewrite
             pending_frozen pending_tx_full rejected_batch_no_effect ingress_bypass fault_fanout replacement_replay
-            remap_cache duplicate_handoff response_feedback configuration cache_pin_invalidation cache_capacity teardown unsupported
+            remap_cache duplicate_handoff response_feedback configuration cache_pin_invalidation cache_capacity victim_visibility victim_handoff teardown unsupported
             policies invalid_policy link_latency pending_recheck deadline_link_boundary
             sense_order_policy sense_order_blocked sense_ready_round ordered_late_error rewrite_saved_read retirement_loop
             teardown_cache_hit callback_limit multi_channel_bandwidth channel_preflight preflight_rx_fit)
