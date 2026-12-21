@@ -41,6 +41,11 @@ struct WorkResult {
 inline DataToken token_for(std::uint64_t content,GlobalByteAddress a) {
     return DataToken{(content*0x9e3779b97f4a7c15ULL)^(a.value/host_unit_bytes)};
 }
+struct RefreshConfiguration {
+    std::string mode="notify_only", policy="immediate";
+    std::uint32_t max_active_tasks=1;
+    Tick max_defer{0};
+};
 struct HostConfiguration {
     std::string send_policy="fcfs"; // strategy selection; API injection records "custom"
     void validate() const;
@@ -56,6 +61,9 @@ struct HostConfiguration {
     std::uint32_t max_pending_retries=3; // additional attempts per refused command
     std::uint32_t max_timeout_retries=3; // additional whole-DLU assembly rounds
     Tick pending_retry_delay{1000000}; // positive bounded fallback; progress can wake earlier
+    std::uint32_t max_read_retries=3;
+    Tick read_retry_delay{0};
+    RefreshConfiguration refresh{};
 };
 } // namespace hbf_eventlab
 

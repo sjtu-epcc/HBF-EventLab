@@ -163,7 +163,28 @@ int main(int argc,char**argv){
             <<" pending_limit_errors="<<s.pending_limit_errors<<" pending_retry_commands="<<s.pending_retry_commands
             <<" assembly_timeout_errors="<<s.assembly_timeout_errors<<" timeout_retry_rounds="<<s.timeout_retry_rounds
             <<" timeout_retry_commands="<<s.timeout_retry_commands<<" order_retry_commands="<<s.order_retry_commands<<"\n";
-        for(auto&entry:host.recovery().tasks()){auto&t=entry.second;std::cout<<"RECOVERY id="<<t.id.value<<" channel="<<t.content.block.channel
+        if(device.configuration().ecc_fault.mode!="none")
+            std::cout<<"ECC clean="<<d.ecc_clean<<" cecc="<<d.ecc_corrected_warnings<<" uecc="<<d.ecc_refresh_required
+                <<" retry_required="<<d.ecc_retry_required<<" retry_senses="<<d.retry_senses
+                <<" device_exhausted="<<d.device_retry_exhausted<<" host_retries="<<s.read_retry_commands
+                <<" host_exhausted="<<s.read_retry_exhausted<<" refresh_notices="<<s.refresh_notices<<"\n";
+        if(cfg.host.refresh.mode=="on_status")
+            std::cout<<"REFRESH queued="<<s.refresh_queued<<" merged="<<s.refresh_merged
+                <<" upgrades="<<s.refresh_upgrades<<" started="<<s.refresh_started
+                <<" completed="<<s.refresh_completed<<" stale="<<s.refresh_cancelled
+                <<" unavailable="<<s.refresh_unavailable<<" failed="<<s.refresh_failed
+                <<" restarts="<<s.refresh_restarts<<" writes="<<s.refresh_commands
+                <<" bytes="<<s.refresh_bytes<<" wait_ps="<<s.refresh_wait_ps
+                <<" read_overlaps="<<s.refresh_read_overlaps<<" read_overlap_ps="<<s.refresh_read_overlap_ps
+                <<" exclusive_ps="<<s.refresh_exclusive_ps<<" last_global_ps="<<s.last_global.value
+                <<" last_refresh_ps="<<s.last_refresh.value<<"\n";
+        if(device.configuration().read_retry.page_protection!="none")
+            std::cout<<"PROTECTION opens="<<d.protection_opens<<" waiters="<<d.protection_waiters
+                <<" handoffs="<<d.protection_handoffs<<" timeouts="<<d.protection_timeouts
+                <<" credit_exits="<<d.protection_credit_exits<<" bypasses="<<d.protection_bypasses
+                <<" invalidations="<<d.protection_invalidations<<" group_skips="<<d.protection_group_skips
+                <<" duration_ps="<<d.protection_duration_ps<<"\n";
+        for(auto&entry:host.recovery().tasks()){auto&t=entry.second;if(t.refresh&&!t.failed_pass)continue;std::cout<<"RECOVERY id="<<t.id.value<<" channel="<<t.content.block.channel
             <<" block="<<t.content.block.block<<" content="<<t.content.content<<" through="<<(t.through?std::to_string(*t.through):"unknown")
             <<" passes="<<t.passes<<" state="<<(t.phase==RecoveryPhase::Completed?"Completed":t.phase==RecoveryPhase::Failed?"Failed":"Active")
             <<" reason="<<t.failure<<"\n";}

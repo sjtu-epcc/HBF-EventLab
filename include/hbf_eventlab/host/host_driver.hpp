@@ -10,9 +10,28 @@
 namespace hbf_eventlab {
 struct HostActivity {
     std::size_t unfinished_global=0,queued_units=0,unsettled_attempts=0,recoveries=0,events=0,subscriptions=0;
-    bool drained() const {return !(unfinished_global||queued_units||unsettled_attempts||recoveries||events||subscriptions);}
+    std::size_t refresh_tasks=0;
+    bool drained() const {return !(unfinished_global||queued_units||unsettled_attempts||recoveries||events||subscriptions||refresh_tasks);}
+};
+// Notification is independent of maintenance policy and carries no backup data.
+struct RefreshNotice {
+    Tick at;
+    GlobalRequestId request;
+    CommandId command;
+    LogicalBlockKey block;
+    PageId page;
+    std::optional<std::uint64_t> expected_content;
+    ReadStatus status;
+    std::uint8_t reason;
 };
 struct HostStatistics {
+    std::uint64_t refresh_queued=0,refresh_merged=0,refresh_upgrades=0,refresh_started=0,
+        refresh_completed=0,refresh_cancelled=0,refresh_unavailable=0,refresh_failed=0,
+        refresh_commands=0,refresh_bytes=0,refresh_restarts=0,refresh_wait_ps=0,refresh_exclusive_ps=0,
+        refresh_read_overlaps=0,refresh_read_overlap_ps=0;
+    Tick last_global{},last_refresh{};
+    std::uint64_t read_retry_responses=0,read_retry_commands=0,read_retry_exhausted=0,
+                  corrected_warnings=0,refresh_notices=0;
     std::uint64_t handed=0,accepted=0,responses=0,attempt_errors=0,logical_success=0,logical_failed=0,
         recovery_tasks=0,replay_passes=0,replay_commands=0,recovered_fragments=0,
         // Error counts are command responses; retry rounds are whole-page rounds.
@@ -43,6 +62,14 @@ public:
     ~HostDriver();
     HostDriver(const HostDriver&)=delete;
     HostDriver& operator=(const HostDriver&)=delete;
+    void set_refresh_handler(std::function<void(const RefreshNotice&)> handler) {
+        if(loaded_ || started_ || refresh_handler_ || !handler)
+            throw std::logic_error("attach refresh handler once before input/start");
+        refresh_handler_=std::move(handler);
+    }
+    // Optional synchronous, symbolic backup. Consulted only when retention is incomplete.
+    using RefreshSource=std::function<std::optional<RetainedFragment>(ContentKey,PageId,std::uint32_t)>;
+    void set_refresh_source(RefreshSource);
     void load(const std::vector<GlobalRequest>&); // fully validate before start/any transmission
     void start();
     // Alternative to load/start: one persistent Host, single EventQueue thread.
@@ -82,6 +109,32 @@ public:
     std::string waiting_reason() const;
 private:
     friend struct HostIndexTestAccess; // Full-scan oracle defined only in tests.
+    std::function<void(const RefreshNotice&)> refresh_handler_;
+    struct RefreshTask {
+        std::uint64_t id;
+        ContentKey key;
+        Tick queued;
+        ReadStatus status;
+        std::uint8_t reason;
+        std::optional<Tick> locked,started;
+        std::optional<EventId> deadline;
+        bool due=false;
+        std::vector<RetainedFragment> snapshot;
+    };
+    RefreshSource refresh_source_;
+    bool prepare_refresh(RefreshTask&);
+    std::uint64_t next_refresh_=0;
+    // Ordered by notice ID for FIFO scheduling, indexed by logical content for coalescing.
+    std::map<std::uint64_t,RefreshTask> refresh_tasks_;
+    std::map<ContentKey,std::uint64_t> refresh_index_;
+    std::map<LogicalBlockKey,std::uint64_t> written_content_;
+    std::map<std::pair<ChannelId,std::uint32_t>,std::uint64_t> refresh_locks_;
+    void notice_refresh(const RefreshNotice&);
+    bool advance_refresh();
+    void refresh_event(const RefreshTask&,const char*,PageId=0,std::uint64_t bytes=0,
+                       std::optional<TransferAttemptId> attempt={});
+    void end_refresh(std::uint64_t,const char*);
+    bool refresh_blocks(const LogicalBlockKey&) const;
     enum class UnitStage { Queued,Handed,Done,Cancelled };
     enum class RetryKind { None, PendingLimit, Timeout, Order };
     enum class RetryPhase { Repairing, Draining, AwaitingPredecessor };
@@ -108,6 +161,8 @@ private:
         std::uint32_t pending_retries=0,assembly_round=0;
         std::uint64_t handoffs=0;
         std::uint64_t capacity_at_handoff=0;
+        std::uint8_t read_stage=0;
+        std::optional<std::uint64_t> read_content;
         Tick retry_at{};
         Tick queued_at{}; // logical enqueue boundary, also exported to statistics
         std::uint64_t enqueue_sequence=0; // 0: preloaded but not released yet

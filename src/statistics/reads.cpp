@@ -15,6 +15,17 @@ void accepted_read(const AttemptTiming& a,Tick at) {
 void StatisticsCollector::record(const StatReadWindowEntered& e) {
     accepted_read(attempts_.at(e.id),e.at);auto& r=read_paths_.at(e.id);
     require(!r.window_entered_at && !r.service,"statistics: duplicate/serviced window entry");
+    if(e.nominal_due) {
+        require(e.sample_edge && !(*e.sample_edge<*e.nominal_due),"invalid timer edge");
+        const auto d=e.at<*e.nominal_due?e.nominal_due->value-e.at.value:e.at.value-e.nominal_due->value;
+        ++clock_.margins;
+        clock_.same_edge+=e.at==*e.sample_edge;
+        clock_.within_100ps+=d<=100;
+        clock_.within_500ps+=d<=500;
+        clock_.within_1ns+=d<=1000;
+        clock_.within_5ns+=d<=5000;
+        clock_.within_10ns+=d<=10000;
+    }
     r.window_entered_at=e.at;note(e.at);
 }
 void StatisticsCollector::record(const StatReadWindowRemoved& e) {

@@ -125,7 +125,7 @@ Public headers are in [include/hbf_eventlab](include/hbf_eventlab/). The [online
 
 ## Scope
 
-HBF-EventLab is a configurable functional and timing model. It uses symbolic `DataToken` content; NAND service times and buffer sizes are model parameters, and Core Die Channels currently have ideal bandwidth and latency. Results describe the chosen configuration and have not been calibrated to an HBF product.
+HBF-EventLab is a configurable functional and timing model. It uses symbolic `DataToken` content; NAND service times and buffer sizes are model parameters, and Core Die Channel reads default to ideal transport with optional fixed delay or shared bandwidth. Results describe the chosen configuration and have not been calibrated to an HBF product.
 
 Read bursts, full AXI/CSR/ADMIN modeling, ECC, and thermal modeling are outside the current backend scope. See [Scope and Limitations](docs/scope_and_limitations.md) for supported responses and input restrictions. Report simulated time separately from simulator wall-clock runtime.
 

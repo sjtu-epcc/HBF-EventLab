@@ -1,9 +1,12 @@
 #include "hbf_eventlab/gpu/page_controller.hpp"
+#include <numeric>
+#include "hbf_eventlab/infrastructure/clock_domain.hpp"
 #include <algorithm>
 
 namespace hbf_eventlab {
 GpuPageController::GpuPageController(HostDriver& host,EventQueue& events,std::vector<GpuTraceRequest> trace,GpuControllerConfiguration config)
     :host_(host),events_(events),config_(config) {
+    (void)config.issue_edge(Tick{});
     if(!config.cycle.value||!config.issue_width||!config.issue_limit||!config.mshrs||!config.write_buffers||!config.write_deadline.value)
         throw std::invalid_argument("invalid GPU controller capacities/timing");
     for(auto& item:trace) {
@@ -70,7 +73,24 @@ EventId GpuPageController::schedule(Tick at,std::function<void()> f) {
 void GpuPageController::cancel(std::optional<EventId>& id) {
     if(id){events_.cancel(*id);events_owned_.erase(*id);id.reset();}
 }
+Tick GpuControllerConfiguration::issue_edge(Tick earliest) const {
+    if(!issue_hz) return ClockDomain{cycle,Tick{}}.at_or_after(earliest);
+    // Reduced rational grid: edge(n) = ceil(n * p / q). Work within
+    // one p-ps block to avoid multiplying a long-running epoch by Hz.
+    constexpr std::uint64_t ps=1000000000000ULL;
+    if(issue_hz>ps || issue_hz%1000) throw std::invalid_argument("GPU issue frequency requires integer kHz");
+    const auto g=std::gcd(ps,issue_hz),p=ps/g,q=issue_hz/g;
+    const auto r=earliest.value%p;
+    if(!r)return earliest;
+    const auto n=(r-1)*q/p+1;
+    return Tick{checked_add(earliest.value-r,(n*p+q-1)/q)};
+}
 Tick GpuPageController::next_cycle() const {
+    if(config_.issue_hz) {
+        auto earliest=events_.now();
+        if(last_issue_cycle_ && earliest==*last_issue_cycle_) earliest=Tick{checked_add(earliest.value,1)};
+        return config_.issue_edge(earliest);
+    }
     const auto now=events_.now().value,period=config_.cycle.value;
     auto cycle=now/period+(now%period!=0);
     if(last_issue_cycle_&&cycle<=last_issue_cycle_->value/period)cycle=last_issue_cycle_->value/period+1;

@@ -25,6 +25,7 @@ struct AttemptTiming {
     TransferAttemptId id; HostCommand command; Tick handoff;
     std::optional<Tick> rx_arrival,accepted,delivered,assessed;
     std::optional<std::uint8_t> status;
+    std::uint8_t additional_info=0;
     std::optional<bool> host_success;
     std::optional<SendUnitId> unit;
     std::optional<Tick> queued_at;
@@ -63,7 +64,7 @@ struct DluProgress {
 };
 struct DluTiming {
     DluKey key; Generation generation; Tick opened_at,deadline;
-    std::optional<Tick> ready_at,program_started_at,retired_at;
+    std::optional<Tick> ready_at,program_started_at,retired_at,program_queued_at;
     WritePhase phase=WritePhase::Collecting;
     std::uint32_t received_fragments=0;
     std::optional<DluTermination> termination;
@@ -77,14 +78,32 @@ struct DluTiming {
 struct BankTiming {
     std::uint64_t ticket; MediaOperationKind kind; PhysicalNandAddress target;
     Tick issued_at; std::optional<Tick> completed_at;
+    std::uint64_t sense_service_ps=0,sense_ordinal=0;
+};
+struct SramSummary {
+    std::uint64_t grants=0,read_bytes=0,write_bytes=0,readbacks=0,wait_ps=0,
+                  observed_busy_ps=0,contested=0,forced=0;
+};
+struct ProgramDataSummary {
+    std::uint64_t ready=0,grants=0,pages=0,bytes=0,wait_ps=0,observed_busy_ps=0,program_queued_ps=0,
+                  read_wait_write_ps=0,write_wait_read_ps=0;
+};
+struct ClockSummary {
+    std::uint64_t margins=0,same_edge=0,within_100ps=0,within_500ps=0,within_1ns=0,within_5ns=0,within_10ns=0;
+    std::uint64_t acceptance_edges=0,acceptance_ps=0,timers=0,timer_ps=0,nand_edges=0,nand_ps=0;
 };
 struct StatisticsSummary {
+    ClockSummary clock;
+    ProgramDataSummary program_data;
+    SramSummary sram;
     Tick at;
     std::map<Op,ResultCounts> globals,logical_work,attempts;
     // Keys include read/write, level, and outcome. No mixed-status latency pool.
     std::map<std::string,LatencySummary> latency;
     std::map<std::pair<Op,std::uint8_t>,std::uint64_t> responses;
     std::map<ChannelId,PendingSummary> pending_channels;
+    std::map<std::string,std::uint64_t> refresh_counts;
+    std::uint64_t refresh_bytes=0;
     std::uint64_t replay_attempts=0,retried_unit_attempts=0,host_verification_failures=0;
 };
 struct ReadTiming {
@@ -105,6 +124,13 @@ public:
     const auto& attempts() const {return attempts_;}
     const auto& pending_timeline() const {return pending_timeline_;}
     const auto& dlu_contexts() const {return dlus_;}
+    const auto& tsv_grants() const {return tsv_grants_;}
+    const auto& core_link_grants() const {return core_link_grants_;}
+    const auto& core_commands() const {return core_commands_;}
+    const auto& refresh_events() const {return refresh_events_;}
+    const auto& program_data_events() const {return program_data_;}
+    const auto& sram_grants() const {return sram_grants_;}
+    const auto& read_stages() const {return read_stages_;}
     const auto& bank_operations() const {return bank_operations_;}
     const auto& read_paths() const {return read_paths_;}
     const auto& read_window_releases() const {return read_window_releases_;}
@@ -121,6 +147,17 @@ private:
     void record(const StatPendingInitialized&); void record(const StatDluObserved&);
     std::map<ChannelId,PendingSummary> pending_summary(Tick) const;
     void write_pending_json(std::ostream&,Tick) const;
+    void record(const StatTsvGrant&);
+    void record(const StatClockBoundary&);
+    ClockSummary clock_;
+    void record(const StatProgramData&);
+    std::vector<StatProgramData> program_data_;
+    void record(const StatSramGrant&);
+    std::vector<StatSramGrant> sram_grants_;
+    void record(const StatCoreLinkGrant&);
+    void record(const StatCoreCommand&);
+    void record(const StatReadStage&);
+    void record(const StatRefresh&);
     void record(const StatBankOperationStarted&); void record(const StatBankOperationFinished&);
     void write_bank_json(std::ostream&,Tick) const;
     void record(const StatReadWindowEntered&); void record(const StatReadWindowRemoved&);
@@ -128,6 +165,11 @@ private:
     void write_read_json(std::ostream&) const;
     std::map<TransferAttemptId,ReadTiming> read_paths_;
     std::vector<StatReadWindowReleased> read_window_releases_;
+    std::vector<StatTsvGrant> tsv_grants_;
+    std::vector<StatCoreLinkGrant> core_link_grants_;
+    std::vector<StatCoreCommand> core_commands_;
+    std::vector<StatReadStage> read_stages_;
+    std::vector<StatRefresh> refresh_events_;
     std::map<std::uint64_t,BankTiming> bank_operations_;
     std::map<std::tuple<ChannelId,std::uint32_t,std::uint32_t>,std::uint64_t> active_banks_;
     void note(Tick);

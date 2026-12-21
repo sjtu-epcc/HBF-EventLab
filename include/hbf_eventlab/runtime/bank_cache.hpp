@@ -19,6 +19,7 @@ public:
     void close_victim(CacheFill);
     std::optional<CacheFill> replace_reserved(CacheFill,PhysicalNandAddress,const PageData*);
     void finish_fill(CacheFill);
+    bool cancel_reservation(CacheFill);
     void cancel_fill(CacheFill);
     std::optional<ReadResultLease> pin(PhysicalNandAddress,bool* reserved_hit=nullptr);
     ReadResultLease pin_fill(CacheFill,std::uint32_t byte_offset);
@@ -39,7 +40,7 @@ private:
         std::optional<PhysicalNandAddress> tag;
         PageData data{};
         Generation generation{};
-        std::uint64_t age=0;
+        std::uint64_t age=0,prior_age=0;
         std::size_t references=0;
         bool reserved=false, closed=false, filling=false, fill_valid=false;
     };

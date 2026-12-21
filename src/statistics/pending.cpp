@@ -107,6 +107,7 @@ void StatisticsCollector::record(const StatDluObserved& event) {
     } else {
         ++phase_count(channel.summary.current,e.phase);
         if(e.phase==WritePhase::Ready&&!d.ready_at)d.ready_at=event.at;
+        if(e.phase==WritePhase::ProgramQueued)d.program_queued_at=event.at;
         if(e.phase==WritePhase::Programming&&!d.program_started_at)d.program_started_at=event.at;
     }
     if(e.command&&!d.members.count(*e.command)) {
@@ -161,6 +162,10 @@ void StatisticsCollector::write_pending_json(std::ostream& out,Tick at) const {
         out<<",\"additional_info\":";if(d.status)out<<unsigned(d.additional_info);else out<<"null";
         out<<",\"assembly_ticks\":";duration_json(out,d.ready_at,d.opened_at);
         out<<",\"ready_wait_ticks\":";duration_json(out,d.program_started_at,d.ready_at);
+        if(!program_data_.empty()) {
+            out<<",\"program_queued_at\":";time_json(out,d.program_queued_at);
+            out<<",\"program_queued_ps\":";duration_json(out,d.program_started_at,d.program_queued_at);
+        }
         out<<",\"program_ticks\":";duration_json(out,d.retired_at,d.program_started_at);
         out<<",\"residence_ticks\":";duration_json(out,d.retired_at,d.opened_at);
         out<<",\"observed_residence_ticks\":"<<(d.retired_at?d.retired_at->value:at.value)-d.opened_at.value;

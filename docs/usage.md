@@ -329,6 +329,8 @@ JSON schema为2，时间单位为Tick（CLI中1ps）。顶层包含`summary`、`
 
 ### Bank操作观察与容量实验
 
+启用非理想命令通路后，`core_commands` 与 `bank_operations` 通过 ticket 关联。Bank 从命令授权时开始预留，`issued_at` 记录实际介质启动。统计预留总时长时使用授权到释放的区间，避免再加上命令在途时间。共线时由 core_link_grants 记录跨类竞争。启用 [TSV 分组](parameters.md#tsv-分组)后，tsv_grants 按物理线路记录同一授权和跨来源等待。见[共享线路授权](statistics_event_stream.md#共享线路授权)及[内部命令事件](statistics_event_stream.md#内部命令事件)。
+
 同一个`--stats-json`输出增加`bank_operations[]`：`ticket`、`kind`（`sense/program/erase`）、物理`channel/die/bank/block/page`、`issued_at`、`completed_at`和`observed_busy_ticks`。ticket来自真实`DeviceRuntimeState`，只在发射提交成功后登记；候选查询、Bank预留后的回滚、Cache命中不虚构介质操作。结束在介质完成且Bank释放时记录，不等Host收到响应。
 
 每个Bank的操作区间为`[issued_at, completed_at)`；活动操作的`completed_at=null`，仅观测到JSON顶层`at`。按物理Bank分别累积区间长度，再除以明确的观测时长，即可得到利用率；跨Bank允许并行，不能把忙时长直接相加后仍除以单Bank时长。此字段为schema 2的向后兼容扩展；旧schema 2文件可能没有该数组，分析程序应显式检查而非假定零占用。
@@ -351,7 +353,7 @@ JSON schema为2，时间单位为Tick（CLI中1ps）。顶层包含`summary`、`
 
 ## 运行器与参数
 
-参数键、默认值、单位、合法范围、零值语义和依据集中维护在[参数说明](parameters.md)。Tick固定为1ps；默认NAND／Cache时延及RX／TX深度是未校准模型假设。Core Channel当前只表达拓扑，采用无限带宽、零延迟模型；修改参数不代表引入新的介质并发机制。
+参数键、默认值、单位、合法范围、零值语义和依据集中维护在[参数说明](parameters.md)。Tick固定为1ps；默认NAND／Cache时延及RX／TX深度是未校准模型假设。Core Die Channel 默认理想。可在[读通路参考配置](parameters.md#读通路参考配置)中选用有限带宽和独立填充延迟。
 
 CLI 打印配置、Global 结果、尝试错误、恢复次数、设备操作数和活动摘要。总事件数从 EventQueue 初始化起累计；恢复运行应提高总预算，不重新计数。时间限制检查下一个事件，不强行推进到限制时刻。
 

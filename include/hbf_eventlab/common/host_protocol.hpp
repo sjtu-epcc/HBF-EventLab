@@ -13,6 +13,7 @@ struct HostCommand {
     std::uint16_t axi_id;
     ReadHint read_hint = ReadHint::Regular;
     std::optional<ReadGroup> read_group;
+    std::uint8_t retry_stage=0;
 };
 enum class ReadRestrictionReason { None, AwaitingReplay, ReplayInProgress, PhysicalRepairRequired };
 struct ReadResponse {
@@ -21,6 +22,7 @@ struct ReadResponse {
     ReadStatus status;
     std::optional<DataToken> data; // Observational copy; authoritative payload has a bounded owner.
     ReadRestrictionReason restriction = ReadRestrictionReason::None;
+    std::uint8_t additional_info=0;
 };
 struct WriteResponse {
     ChannelId channel;

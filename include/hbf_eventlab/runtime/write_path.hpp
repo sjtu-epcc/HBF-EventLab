@@ -53,7 +53,10 @@ public:
     void finish_erase(OperationId);
     std::optional<ProgramCandidate> program_candidate(DluKey) const;
     PathProbe probe_program(ProgramCandidate) const;
+    // issue_program keeps the synchronous API for standalone users.
     std::optional<ProgramOperation> issue_program(ProgramCandidate);
+    std::optional<ProgramOperation> reserve_program(ProgramCandidate);
+    void start_program(OperationId);
     void finish_program(OperationId, ProgramOutcome = ProgramOutcome::Success);
     std::vector<WriteResponse> responses() const;
     std::optional<WriteResponse> response(ChannelId, CommandId) const;

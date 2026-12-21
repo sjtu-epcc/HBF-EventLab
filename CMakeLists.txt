@@ -15,6 +15,7 @@ add_library(hbf_eventlab
     src/host/retention_store.cpp
     src/host/recovery_manager.cpp
     src/host/host_driver.cpp
+    src/host/refresh_manager.cpp
     src/host/host_input.cpp
     src/host/host_indices.cpp
     src/host/host_storage.cpp
@@ -25,6 +26,17 @@ add_library(hbf_eventlab
     src/runtime/bank_cache.cpp
     src/runtime/device_driver.cpp
     src/runtime/read_pipeline.cpp
+    src/runtime/sram_pipeline.cpp
+    src/runtime/core_command_link.cpp
+    src/runtime/core_link_arbiter.cpp
+    src/runtime/tsv.cpp
+    src/runtime/ecc.cpp
+    src/runtime/ecc_fault.cpp
+    src/runtime/read_retry.cpp
+    src/runtime/page_protection.cpp
+    src/runtime/ecc_buffer.cpp
+    src/runtime/core_data_link.cpp
+    src/runtime/program_data.cpp
     src/architecture/device_description.cpp
     src/policies/reference_address_layout.cpp
     src/policies/round_robin_interleaver.cpp
@@ -259,9 +271,9 @@ if(BUILD_TESTING)
     endforeach()
     add_executable(hbf_eventlab_statistics_tests tests/statistics.cpp)
     target_link_libraries(hbf_eventlab_statistics_tests PRIVATE HBFEventLab::core)
-    foreach(scenario boundaries cross_global_burst multi_channel pending_retry timeout_retry replay
+    foreach(scenario clock_boundaries boundaries cross_global_burst multi_channel pending_retry timeout_retry replay
             unfinished_resume ingress_wait cancelled_future partial_future_cancel mismatch backpressure observational
-            event_time zero_and_status guards_empty stalled bank_lifetime bank_limit bank_guards)
+            event_time zero_and_status guards_empty stalled bank_lifetime bank_limit bank_guards core_stages ecc_stages ecc_buffer_events sram_events program_data_events)
         add_test(NAME statistics_${scenario} COMMAND hbf_eventlab_statistics_tests ${scenario})
         set_tests_properties(statistics_${scenario} PROPERTIES TIMEOUT 30)
     endforeach()
@@ -311,18 +323,24 @@ if(BUILD_TESTING)
     host_cli_case(limit normal 4 "STOP LimitReached" --max-tick 100)
     add_executable(hbf_eventlab_host_tests tests/host.cpp)
     target_link_libraries(hbf_eventlab_host_tests PRIVATE hbf_eventlab_workload_io)
-    foreach(scenario cancelled_future_release late_read_second_pass delayed_old_attempts ingress_old_attempts burst_recovery multi_channel_recovery prior_success_retained abort_new_content teardown_host runner_device_activity round_limit normal sixteen_channels burst_compare burst_cross_global input_validation content_validation burst_validation splitter parser hints ordered_reads open_limit fill_open recovery_once follower_before_root replay_merge persistent_failure missing_retention replacement_recovery zero_budget partial_timeout mocs_one mocs_partial empty not_started stalled_dependency time_limit event_limit same_tick_limit ordered_pending read_during_recovery versions data_mismatch delayed_release retention_pins recovery_snapshot policy_guard)
+    configure_file(tests/ecc_faults.csv ecc_faults.csv COPYONLY)
+    foreach(scenario refresh_parallel refresh_full refresh_merge refresh_source refresh_failure refresh_stale refresh_die ecc_protection_saturated ecc_protection ecc_protection_ordered ecc_retry ecc_warning ecc_exhaustion ecc_incremental cancelled_future_release late_read_second_pass delayed_old_attempts ingress_old_attempts burst_recovery multi_channel_recovery prior_success_retained abort_new_content teardown_host runner_device_activity round_limit normal sixteen_channels burst_compare burst_cross_global input_validation content_validation burst_validation splitter parser hints ordered_reads open_limit fill_open recovery_once follower_before_root replay_merge persistent_failure missing_retention replacement_recovery zero_budget partial_timeout mocs_one mocs_partial empty not_started stalled_dependency time_limit event_limit same_tick_limit ordered_pending read_during_recovery versions data_mismatch delayed_release retention_pins recovery_snapshot policy_guard)
         add_test(NAME host_${scenario} COMMAND hbf_eventlab_host_tests ${scenario})
         set_tests_properties(host_${scenario} PROPERTIES TIMEOUT 60)
     endforeach()
     add_test(NAME device_demo COMMAND hbf_eventlab_device_demo)
     add_executable(hbf_eventlab_device_tests tests/device.cpp)
     target_link_libraries(hbf_eventlab_device_tests PRIVATE HBFEventLab::core)
-    foreach(scenario auto_write_read split_write bank_parallel bank_serial mocs_ingress rx_reservation
+    foreach(scenario sense_variation clock_edges clock_pressure auto_write_read split_write bank_parallel bank_serial mocs_ingress rx_reservation
             window_batch_timer window_threshold window_channel_isolation batch_pending batch_missing cache_hit
             miss_becomes_hit ordered_pages ordered_error pending_order_diagnostic tx_cache_pressure cache_rewrite
             pending_frozen pending_tx_full rejected_batch_no_effect ingress_bypass fault_fanout replacement_replay
             remap_cache duplicate_handoff response_feedback configuration cache_pin_invalidation cache_capacity victim_visibility victim_handoff victim_recency
+            program_timing program_parallel program_ecc_bypass program_interference program_replay program_stress program_pending_limit
+            command_parallel command_auto_erase command_mixed command_pin command_overlap command_independent shared_arbitration shared_isolation shared_interrupted
+            sram_scopes sram_quantum sram_closure sram_invalidation sram_fairness sram_buffer sram_egress
+            tsv_data tsv_identity tsv_commands tsv_backpressure tsv_partial ecc_modes ecc_pool ecc_tsv ecc_order ecc_sharing ecc_buffer_capacity ecc_buffer_handoff ecc_buffer_wires ecc_buffer_pinned protection_overwrite protection_credit protection_timeout protection_independent ecc_retry_resources ecc_retry_victims
+            core_parallel core_arbitration core_closure core_backpressure core_protection
             late_victim raw_overlap raw_duplicate raw_pressure raw_remap raw_modes raw_rewrite teardown unsupported
             policies invalid_policy link_latency pending_recheck deadline_link_boundary
             sense_order_policy sense_order_blocked sense_ready_round ordered_late_error rewrite_saved_read retirement_loop

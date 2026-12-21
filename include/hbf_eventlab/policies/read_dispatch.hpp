@@ -1,6 +1,7 @@
 #pragma once
 #include "hbf_eventlab/interfaces/read_dispatch.hpp"
 #include <optional>
+#include "hbf_eventlab/infrastructure/clock_domain.hpp"
 #include <vector>
 #include <functional>
 
@@ -22,12 +23,17 @@ struct ReadWindowWakeup { Generation window; Tick at; };
 class ReadDispatchWindow {
 public:
     explicit ReadDispatchWindow(const IReadDispatchPolicy& policy) : policy_(policy) {}
+    // A separate release phase settles a positive timer after sampling all arrivals.
+    void set_timer_grid(ClockDomain grid) { grid_=grid; }
     std::vector<DispatchBatch> arrive(CommandId, ReadHint, Tick now);
     // Accepted Batch can close a window even when this read was forwarded/errored.
     std::vector<DispatchBatch> accept(std::optional<CommandId> member, ReadHint, Tick now);
     bool remove(CommandId);
     std::optional<DispatchBatch> flush_due(Tick now);
     std::optional<DispatchBatch> flush_due(ReadWindowWakeup, Tick now);
+    std::optional<Tick> nominal_due() const {
+        return pending_.empty()?std::nullopt:std::optional<Tick>{policy_.deadline(view())};
+    }
     std::optional<Tick> next_wakeup() const;
     std::optional<ReadWindowWakeup> wakeup() const;
     std::size_t size() const { return pending_.size(); }
@@ -41,6 +47,7 @@ private:
     DispatchBatch pending_;
     Tick first_, last_;
     Generation window_;
+    std::optional<ClockDomain> grid_;
     ReleaseObserver observer_;
 };
 } // namespace hbf_eventlab

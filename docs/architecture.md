@@ -72,7 +72,7 @@ Host 的三个派生索引由 `host_indices.cpp` 集中维护：Pending 满重�
 | `SimulationSession` | 统一在线输入和时间推进，区分外部提交／事件反馈、正常暂停／安全限额及输入开放／关闭；只协调已有状态所有者。 |
 | `IStatisticsSink`、`StatisticsCollector` | 接收带事件时刻的观察记录，关联Global、逻辑片段和命令尝试，提供只读统计及JSON；不参与调度。 |
 
-overlap、写顺序、错误作用域、同组交付、同 Bank sense 顺序和所有权是固定正确性条件。策略可以改变合法候选的优先级，不能绕过这些条件。接口存在也不意味着所有替代实现均已通过验证。Core Channel 目前只有路由模型，Cache 替换也尚无独立策略插件。
+overlap、写顺序、错误作用域、同组交付、同 Bank sense 顺序和所有权是固定正确性条件。策略可以改变合法候选的优先级，不能绕过这些条件。接口存在也不意味着所有替代实现均已通过验证。Core Die Channel 有独立的数据类仲裁，Cache 替换也尚无独立策略插件。
 
 Host 将稳定发送单元身份 `SendUnitId` 与本次入队序号分开维护。FCFS 按每 channel 合法候选的入队序号选择，允许合法补片越过受阻请求；`fill_open` 先比较补齐／replay 优先级，再比较同一序号。初始入队依释放时间和输入次序登记，错误重试重新排队，`NotTaken` 保留队龄。入队序号只影响 Host 选择，不改变 Device 的接收、介质调度或 UCIe 仲裁规则。
 
@@ -114,7 +114,7 @@ ZoneMapping 交换 zone 的目标，不搬移用户数据；Host 必须声明涉
 
 Host 一次提交写 metadata 和关联 payload，二者分别持有，不拆成两条 Host 命令；这属于事务级模型，不模拟逐拍 AXI AW/W 握手。
 
-每个物理 Bank 同时最多执行一项 read/program/erase；独立 Bank 可以重叠。没有覆盖整个 Die 的全程互斥锁，也没有完整的 Die 共享端口模型。Core Channel 保留拓扑，按无限带宽、零延迟处理。
+每个物理 Bank 同时最多执行一项 read/program/erase；独立 Bank 可以重叠。没有覆盖整个 Die 的全程互斥锁，也没有完整的 Die 共享端口模型。Core Die Channel 命令和读写数据默认均为理想传输。启用 [Program 数据传输](parameters.md#program-数据传输)后，命令到达、整页数据到达、实际编程开始依次发生。写载荷可与读页共用带宽，不占 ECC 解码缓冲。两侧配置为 shared_link 后默认独立，也可按物理路由共用一条非抢占线路。命令可独立配置[固定延迟或共享占用](parameters.md#内部命令通路)。
 
 每 channel 的请求/返回方向分别计序列化服务；服务时间与固定传播延迟分开。RX/TX 都受条目和 payload 容量限制。序列化结束可服务下一事务，在途事务的预留存储仍保持到相应边界。
 
@@ -170,10 +170,12 @@ Pending 可见性先于 Cache；缺失片段不能从旧 NAND 或旧 Cache 补�
 
 [读流水实现](../src/runtime/read_pipeline.cpp)采用以下边界。
 
-- 发射时采样符号内容并持有地址租约。启用 Raw Buffer 后，每次 Sense 预订一个条目，Sense 完成起占用该条目，填充完成归还。预订总数包含已占用条目。禁用时 Bank 自身保持一份在途结果。
-- 默认在填充完成时释放 Bank。选择提前移交后，Bank 在 Sense 完成时可服务另一页，但仍需满足保序和资源条件。同页未完成的填充触发重新查 Cache，不能为同一物理页并发发出重复 Sense。同 Bank 的擦除与编程须等在途填充全部结束。
-- 数据就绪时间为 Sense 完成时刻加 `transfer_ps`。零延迟直接在当前回调推进。提交填充后才使新页可命中，并结束对应逻辑读与物理租约。无共享传输带宽、ECC 或 SRAM 端口建模。
-- `StatBankOperationFinished` 记录 Bank 释放。非默认流水通过 `DeviceTrace` 按 ticket 观察 `sense-finish`、`data-ready`、可选的 `fill-wait` 与 `cache-fill`。默认配置保留原有事件序列。`DeviceStatistics` 提供预留命中、等待填充次数及累计等待 ps、每 Bank 最大预订数等。Raw 满检查次数可能重复计入同一候选。
+- 命令授权时持有地址租约并预留 Bank。命令到达且具备选槽条件后，实际启动 Sense 并采样符号内容。启用 Raw Buffer 后，每次 Sense 预订一个条目，Sense 完成起占用该条目，默认填充完成归还，启用独立 ECC 缓冲后在整页到达时归还。预订总数包含已占用条目。禁用时 Bank 自身保持一份在途结果。
+- 默认在填充完成时释放 Bank。选择 Raw 移交或 ECC 缓冲移交后，Bank 分别从 Sense 完成或整页到达时起可服务另一页，但仍需满足保序和资源条件。同页未完成的填充触发重新查 Cache，不能为同一物理页并发发出重复 Sense。同 Bank 的擦除与编程须等在途填充全部结束。
+- 理想或固定延迟路径在 Sense 完成后加 `transfer_ps`，零延迟直接推进。共享模式按 (Host Channel, Core Die Channel) 路由，在同轮 Completion 完成后于 Arrival 仲裁。FCFS 按就绪 Tick、ticket 排序。轮转按 (Die, Bank) 从上次获选者的后继开始，同 Bank 取最早就绪项。队列只引用已有 Bank 或 Raw 条目。完整 4 KiB 不可抢占，序列化 ps 为 ceil(4096 × 10^12 / Bps)，随后才计入不占用通路的流水延迟。
+- 数据就绪（含可选解码）后首次尝试填充，等旧引用交接或晚选槽成功后才开始计算填充服务时间。完整填充后才可命中。触发读默认此时结束并释放地址租约，readback 模式等额外的 64 B 读完成。[TSV 分组](parameters.md#tsv-分组)决定物理占线范围，各 Core Die Channel 保留自己的队列。可选[读 ECC 解码](parameters.md#读-ecc-解码)位于传输流水尾之后、data-ready 之前。排队与解码不占传输线路，默认沿用原 Bank 或 Raw 条目。启用[独立 ECC 缓冲](parameters.md#ecc-独立缓冲)时，线路授权与目的缓冲预订同时完成。整页到达后由该池持有至实际填充开始或结束。更早释放物理资源不结束原页的在途填充。可选 [Bank Cache SRAM](parameters.md#bank-cache-sram) 限制命中读取与填充带宽。普通写数据传输争用仍未纳入该端口。
+- [读 ECC 错误与重试](parameters.md#读-ecc-错误与重试)默认关闭。Clean 和 CECC 进入填充，UECC 和 Retry 取消填充。内部重试保留命令并重新竞争物理资源，Host 重试在收到 0x6 后重发。Host 对 0x4/0x5 默认只通知，也可[调度整块刷新](design_decisions.md#adr-loop-r07k)，经原写通路和恢复机制执行。
+- `StatBankOperationFinished` 记录 Bank 释放。非默认流水通过 `DeviceTrace` 按 ticket 观察 `sense-finish`、`transfer-ready`、`transfer-start`、`transfer-finish`、可选的 `ecc-ready`、`ecc-start`、`ecc-finish`、`data-ready`、可选的 `fill-wait`、`fill-start` 与 `cache-fill`。默认配置保留原有事件序列。`DeviceStatistics` 提供预留命中、等待填充次数及累计等待 ps、每 Bank 最大预订数等。Raw 满检查次数可能重复计入同一候选。
 - 模拟 GPU 的 `HBF_EVENTLAB_READ_OBSERVATIONS` 在启用分阶段读通路时也输出以上边界。记录依次为动作、Tick、Bank 操作 ticket、Channel、Die、Bank、Block 和 Page。额外的 `reserved-hit` 使用读请求的 attempt ID 代替 ticket，便于关联旧页读取。
 
 `IReadResultStorage`/`ReadResultLease` 表示有界数据所有权，Parent 只持句柄。普通读在 issue 采样符号内容、finish 固定结果，随后释放逻辑 guard 和物理 lease；响应仍可等待链路。Pending 转发不需要介质 lease。
@@ -243,4 +245,4 @@ Host与Device通过`IStatisticsSink`发布已经发生的生命周期事实；`S
 
 统计按`(channel, local_dlu, generation)`保存上下文历史；按channel聚合Collecting、Ready/ProgramQueued、Programming及总数，输出变化点曲线和占用积分。观测记录内的命令成员只包含真正加入Assembly的命令；通过传输尝试连接Host逻辑工作。统计历史是模拟器的分析存储，不增加被模拟的组装容量。完整字段、终结原因、活动记录和曲线重建规则见[Pending统计说明](usage.md#pending曲线与dlu上下文)。
 
-Bank状态仍由`DeviceRuntimeState`唯一维护。`DeviceDriver::execute_media`在成功发射与实际释放Bank后发布`StatBankOperationStarted/Finished`，复用执行ticket和事件时刻；`StatisticsCollector`保存`bank_operations`历史，供离线积分。准备失败／回滚不记发射，析构不伪造完成。统计仅保存观察事实，不能作为Scheduler判断Bank可用性的依据。容量实验工具直接消费这些记录和原有Pending／命令历史，相关口径见[实验说明](../experiments/capacity/README.md)。
+Bank状态仍由`DeviceRuntimeState`唯一维护。DeviceDriver 在实际启动介质操作与释放 Bank 时发布`StatBankOperationStarted/Finished`，复用执行ticket和事件时刻；`StatisticsCollector`保存`bank_operations`历史，供离线积分。准备失败／回滚不记发射，析构不伪造完成。统计仅保存观察事实，不能作为Scheduler判断Bank可用性的依据。容量实验工具直接消费这些记录和原有Pending／命令历史，相关口径见[实验说明](../experiments/capacity/README.md)。

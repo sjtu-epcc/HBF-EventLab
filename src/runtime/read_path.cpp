@@ -87,6 +87,7 @@ ReadSubmission ReadPath::submit(const HostCommand& cmd) {
     const auto normalized=inspect_command(cmd,description_);
     if (normalized.error) return immediate(cmd,{true,{*normalized.error==CommandError::InvalidAddress?
         ReadStatus::InvalidAddress:ReadStatus::InvalidUserField},{}});
+    if(cmd.retry_stage>7) return immediate(cmd,{true,{ReadStatus::InvalidUserField},{}});
     if (cmd.size_bytes!=host_unit_bytes) throw std::invalid_argument("read burst unsupported by minimal ReadPath");
     const auto observation=observe(cmd); // includes LIMIT-READ-001 before ANY acceptance side effect
     if (observation.terminal) return immediate(cmd,observation);
@@ -128,7 +129,7 @@ ReadProbe ReadPath::probe_nonterminal(const Parent& p,const Observation& observa
     return {ProbeState::Ready,{},observation.target};
 }
 void ReadPath::complete(Parent& p,Result result,std::optional<ReadResultLease> data) {
-    if ((result.status==ReadStatus::Success)!=data.has_value()) throw std::logic_error("read result owner missing");
+    if (valid_read_data(result.status)!=data.has_value()) throw std::logic_error("read result owner missing");
     if (p.wait) { admission_.notifications().cancel(*p.wait); p.wait.reset(); }
     p.response=result; p.result=std::move(data);
     if (!p.issued) --waiting_;
@@ -219,10 +220,15 @@ std::optional<ReadOperation> ReadPath::issue_impl(ReadCandidate c,std::optional<
     const auto id=ReadOperationId{checked_add(next_operation_,1)};
     auto address=capacity_.pin_read(p.command.address,*p.guard);
     if (!address) {release_result(data,c.channel);return {};}
-    const auto* page=media_.read(address->physical()); // Functional sampling at ISSUE, never submit.
-    Result result{page?ReadStatus::Success:ReadStatus::UnwrittenPage};
-    if (page && data) data->store(page->at(address->physical().byte_offset/host_unit_bytes));
-    else if (!page) release_result(data,c.channel);
+    // A deferred driver command only pins its address here. Sample its status
+    // and bytes together when the NAND operation actually starts.
+    Result result{ReadStatus::UnwrittenPage};
+    if(data) {
+        if(const auto* page=media_.read(address->physical())) {
+            result.status=ReadStatus::Success;
+            data->store(page->at(address->physical().byte_offset/host_unit_bytes));
+        } else release_result(data,c.channel);
+    }
     ReadOperation operation{id,c.channel,c.command,address->physical(),p.command.axi_id,p.command.read_hint};
     reads_.emplace(id,Active{operation,result,std::move(data),std::move(address)});
     if (p.wait) { admission_.notifications().cancel(*p.wait); p.wait.reset(); }
@@ -254,15 +260,21 @@ std::optional<ReadResponse> ReadPath::response(ChannelId ch,CommandId id) const 
     const auto it=parents_.find({ch,id});
     if(it==parents_.end() || !it->second.response || !admission_.read_order().head(it->first)) return {};
     const auto& p=it->second;
-    return ReadResponse{ch,id,p.response->status,p.result?std::optional<DataToken>{p.result->load()}:std::nullopt,p.response->restriction};
+    return ReadResponse{ch,id,p.response->status,p.result?std::optional<DataToken>{p.result->load()}:std::nullopt,p.response->restriction,p.response->info};
 }
 std::vector<ReadOperation> ReadPath::pending_reads() const {
     std::vector<ReadOperation> out; for (const auto& r:reads_) out.push_back(r.second.operation); return out;
 }
+const PageData* ReadPath::sample_deferred(ReadOperationId id) {
+    auto& active=reads_.at(id);
+    const auto* page=media_.read(active.operation.physical);
+    active.result.status=page?ReadStatus::Success:ReadStatus::UnwrittenPage;
+    return page;
+}
 void ReadPath::bind_fill(ReadOperationId id,ReadResultLease data) {
     auto& active=reads_.at(id);
     if(active.data) throw std::logic_error("read result already bound");
-    if(active.result.status==ReadStatus::Success) active.data.emplace(std::move(data));
+    if(valid_read_data(active.result.status)) active.data.emplace(std::move(data));
 }
 void ReadPath::finish_read(ReadOperationId id) {
     const auto it=reads_.find(id); if (it==reads_.end()) throw std::logic_error("unknown/stale read operation");
@@ -277,7 +289,7 @@ std::vector<ReadResponse> ReadPath::responses() const {
         const auto& p=item.second;
         if (p.response && admission_.read_order().head(item.first))
             out.push_back({item.first.first,item.first.second,p.response->status,
-                p.result?std::optional<DataToken>{p.result->load()}:std::nullopt,p.response->restriction});
+                p.result?std::optional<DataToken>{p.result->load()}:std::nullopt,p.response->restriction,p.response->info});
     }
     return out;
 }

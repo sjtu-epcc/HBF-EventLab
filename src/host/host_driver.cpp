@@ -85,6 +85,7 @@ bool HostDriver::eligible(const Unit& u) const {
         if(events_.now()<request.not_before||!dependencies_ready(fragment.parent))return false;
     }
     if(u.op==Op::Read) {
+        if(events_.now()<u.retry_at || (!refresh_locks_.empty() && refresh_blocks(f.logical.block)))return false;
         // Common release/dependency checks above still apply. Only grouped or
         // Batch reads can be blocked by the predecessor checks below.
         if(!u.group && u.hint==ReadHint::Regular)return true;
@@ -97,6 +98,10 @@ bool HostDriver::eligible(const Unit& u) const {
         const auto& t=recovery_.tasks().at(key);
         if(t.phase!=RecoveryPhase::Replaying||t.pass!=u.pass||t.page!=f.logical.page)return false;
     } else {
+        if(!refresh_locks_.empty()) {
+            auto lock=refresh_locks_.find({ch,key.block.die});
+            if(lock!=refresh_locks_.end() && refresh_tasks_.at(lock->second).key.block==key.block)return false;
+        }
         const auto r=recovery_.tasks().find(key);
         if(r!=recovery_.tasks().end() && (r->second.phase==RecoveryPhase::Draining||r->second.phase==RecoveryPhase::Replaying))return false;
         for(const auto& older:version_order_.at(key.block)) {
@@ -163,7 +168,7 @@ void HostDriver::pump(ChannelId ch) {
         auto& u=units_.at(chosen);const auto& f=u.fragments.front();
         if(!u.command)u.command=CommandId{checked_add(next_command_,1)},next_command_=u.command->value;
         const auto command=*u.command;
-        LocalTransaction tx{{command,u.op,f.address,static_cast<std::uint32_t>(u.fragments.size()*64),0,u.hint,u.group},{}};
+        LocalTransaction tx{{command,u.op,f.address,static_cast<std::uint32_t>(u.fragments.size()*64),0,u.hint,u.group,u.read_stage},{}};
         if(u.op==Op::Write)for(const auto& fragment:u.fragments)tx.data.push_back(fragment.data);
         const auto life=std::weak_ptr<bool>(alive_);
         if(profile_)profile_->add(RuntimeCounter::HandoffAttempts);
@@ -191,10 +196,23 @@ void HostDriver::pump(ChannelId ch) {
                     <<" "<<frag.address.local.value<<"\n";
             }
         }
+        if(config_.refresh.mode=="on_status") {
+            if(u.op==Op::Read) {
+                const auto current=written_content_.find(f.logical.block);
+                if(current!=written_content_.end())u.read_content=current->second;
+            } else if(!u.replay)written_content_[f.logical.block]=u.content->content;
+            else if(recovery_.tasks().at(*u.content).refresh) {
+                auto& task=refresh_tasks_.at(refresh_index_.at(*u.content));
+                ++stats_.refresh_commands;
+                stats_.refresh_bytes=checked_add(stats_.refresh_bytes,tx.command.size_bytes);
+                refresh_event(task,"write",f.logical.page,tx.command.size_bytes,handoff.attempt);
+            }
+        }
         u.capacity_at_handoff=capacity_progress_[ch];u.order_retry_allowed=false;
         if(u.retry==RetryKind::PendingLimit) {++u.pending_retries;++stats_.pending_retry_commands;}
         else if(u.retry==RetryKind::Timeout && u.handoffs)++stats_.timeout_retry_commands;
         else if(u.retry==RetryKind::Order)++stats_.order_retry_commands;
+        if(u.read_stage) ++stats_.read_retry_commands;
         ++u.handoffs;
         if(statistics_sink_) {
             std::vector<LogicalWorkId> work;
@@ -247,6 +265,7 @@ void HostDriver::finish_work(LogicalWorkId id,bool success,const std::string& re
         if(!unfinished_globals_)throw std::logic_error("Global completion count underflow");
         result.state=result.failed?LogicalResult::Failed:LogicalResult::Success;
         --unfinished_globals_;
+        stats_.last_global=events_.now();
         if(result.state==LogicalResult::Failed)++failed_globals_;
         update_global_reclaimability(result.id);
         // All logical fragments are terminal, including those completed by retry,
@@ -289,7 +308,7 @@ void HostDriver::receive(CommandId id,const DeliveredResponse& response) {
     if(it==attempts_.end()||it->second.transfer!=response.attempt)throw std::logic_error("duplicate/mismatched Host response");
     auto& u=units_.at(it->second.unit);const auto block=u.fragments.front().logical.block;
     if(!it->second.accepted)throw std::logic_error("response before acceptance notice");
-    bool success=false;
+    bool success=false,retry_read=false;
     if(u.op==Op::Write) {
         const auto& wr=std::get<WriteResponse>(response.response);
         if(wr.command!=id||wr.channel!=block.channel)throw std::logic_error("response identity mismatch");
@@ -333,11 +352,38 @@ void HostDriver::receive(CommandId id,const DeliveredResponse& response) {
     } else {
         const auto& rr=std::get<ReadResponse>(response.response);
         if(rr.command!=id||rr.channel!=block.channel)throw std::logic_error("response identity mismatch");
-        success=rr.status==ReadStatus::Success;
-        const auto& request=requests_.at(u.fragments.front().parent);
-        if(success&&request.expected_content)success=rr.data==token_for(*request.expected_content,u.fragments.front().global);
-        finish_work(u.fragments.front().id,success,rr.status==ReadStatus::Success?"DataMismatch":
-                    "ReadStatus:"+std::to_string(static_cast<unsigned>(rr.status)));
+        const auto& fragment=u.fragments.front();
+        const auto& request=requests_.at(fragment.parent);
+        success=valid_read_data(rr.status);
+        if(success && request.expected_content)
+            success=rr.data==token_for(*request.expected_content,fragment.global);
+        if(rr.status==ReadStatus::CorrectedWarning || rr.status==ReadStatus::RefreshRequired) {
+            stats_.corrected_warnings+=rr.status==ReadStatus::CorrectedWarning;
+            ++stats_.refresh_notices;
+            const RefreshNotice notice{events_.now(),fragment.parent,id,block,fragment.logical.page,
+                request.expected_content,rr.status,rr.additional_info};
+            if(config_.refresh.mode=="on_status") {
+                auto internal=notice;
+                if(!internal.expected_content)internal.expected_content=u.read_content;
+                notice_refresh(internal);
+            }
+            if(refresh_handler_) {
+                schedule(events_.now(),[this,notice]{refresh_handler_(notice);});
+            }
+        }
+        if(rr.status==ReadStatus::RetryRequired) {
+            ++stats_.read_retry_responses;
+            if(!rr.additional_info || rr.additional_info>7)
+                finish_work(fragment.id,false,"InvalidReadRetryStage");
+            else if(u.handoffs>config_.max_read_retries) {
+                ++stats_.read_retry_exhausted;
+                finish_work(fragment.id,false,"ReadRetryExhausted");
+            } else {
+                retry_read=true;
+                u.read_stage=rr.additional_info;
+            }
+        } else finish_work(fragment.id,success,valid_read_data(rr.status)?"DataMismatch":
+                           "ReadStatus:"+std::to_string(static_cast<unsigned>(rr.status)));
     }
     if(statistics_sink_)statistics_sink_->observe(StatAttemptAssessed{response.attempt,events_.now(),success});
     ++stats_.responses;if(!success)++stats_.attempt_errors;
@@ -350,14 +396,26 @@ void HostDriver::receive(CommandId id,const DeliveredResponse& response) {
         if(--entry->second==0)open.erase(entry);
     }
     attempts_.erase(it);unsettled_.at(block).erase(id);recovery_.settled(block,id);
-    emit("response",u,id);advance();
+    emit("response",u,id);
+    if(retry_read) {
+        requeue(u);
+        update_read_indices(u);
+        u.retry_at=Tick{checked_add(events_.now().value,config_.read_retry_delay.value)};
+        if(events_.now()<u.retry_at)
+            schedule(u.retry_at,[this,ch=block.channel]{request_pump(ch);});
+    }
+    advance();
     for(ChannelId ch=0;ch<channels_.size();++ch)request_pump(ch);
     reclaim(); // all references used by this response/advance are now finished
 }
 void HostDriver::make_replay(ContentKey key,RecoveryTask& t) {
     std::vector<Fragment> page;
     for(std::uint32_t slot=0;slot<64;++slot) {
-        const auto saved=retention_.find(key,t.page,slot);
+        auto saved=retention_.find(key,t.page,slot);
+        if(t.refresh) {
+            const auto& image=refresh_tasks_.at(refresh_index_.at(key)).snapshot;
+            if(!image.empty())saved=image.at(std::size_t(t.page)*fragments_per_dlu+slot);
+        }
         if(!saved)throw std::logic_error("verified replay data disappeared");
         auto fragment=splitter_.fragment(saved->global,key.content);
         if(!(fragment.logical.block==key.block)||fragment.logical.page!=t.page||fragment.logical.byte_offset!=slot*64)
@@ -370,9 +428,13 @@ void HostDriver::make_replay(ContentKey key,RecoveryTask& t) {
 bool HostDriver::advance_recovery(ContentKey key,RecoveryTask& t) {
     if(t.phase==RecoveryPhase::Draining) {
         if(!t.drain.empty()||!t.through)return false;
-        if(!retention_.pin_prefix(key,*t.through)) {abort_version(key,"MissingRecoveryData");return true;}
+        if(!t.refresh && !retention_.pin_prefix(key,*t.through)) {abort_version(key,"MissingRecoveryData");return true;}
         auto& v=versions_.at(key);
         if(!recovery_.begin_pass(key,++v.next_pass)) {abort_version(key,"RecoveryBudgetExhausted");return true;}
+        if(t.refresh) {
+            ++stats_.refresh_restarts;
+            refresh_event(refresh_tasks_.at(refresh_index_.at(key)),"restart");
+        }
         make_replay(key,t);return true;
     }
     if(t.phase!=RecoveryPhase::Replaying)return false;
@@ -383,9 +445,16 @@ bool HostDriver::advance_recovery(ContentKey key,RecoveryTask& t) {
         found=true;if(u.stage!=UnitStage::Done||!u.successful)return false;
     }
     if(!found)return false;
+    if(t.refresh)refresh_event(refresh_tasks_.at(refresh_index_.at(key)),"page_complete",t.page);
     if(t.page<*t.through) {++t.page;make_replay(key,t);return true;}
     const auto through=*t.through;
-    recovery_.complete(key);retention_.unpin(key);
+    recovery_.complete(key);
+    if(t.refresh) {
+        ++stats_.refresh_completed;
+        end_refresh(refresh_index_.at(key),"completed");
+        return true;
+    }
+    retention_.unpin(key);
     auto& version=versions_.at(key);
     for(PageId p=0;p<=through;++p)version.accepted[p].set();
     for(auto uid:version.normal) {
@@ -422,6 +491,7 @@ void HostDriver::advance() {
         }
         if(write_error_seen_)for(auto& item:versions_)if(auto* task=recovery_.active(item.first))
             changed=advance_recovery(item.first,*task)||changed;
+        if(!refresh_tasks_.empty())changed=advance_refresh()||changed;
         changed=advance_write_retries()||changed;
         // Only failure can invalidate a dependency. In a clean read-heavy
         // workload, this otherwise scans all queued fragments at every event.
@@ -454,10 +524,11 @@ HostActivity HostDriver::activity() const {
     for(const auto& c:channels_) {a.queued_units+=c.queue.size();a.subscriptions+=c.wait.has_value();}
     a.unsettled_attempts=attempts_.size();a.recoveries=recovery_.active_count();
     if(write_error_seen_)for(const auto& v:versions_)for(const auto& p:v.second.retries)a.recoveries+=p.second.active;
+    a.refresh_tasks=refresh_tasks_.size();
     a.events=owned_events_.size();return a;
 }
 bool HostDriver::workload_success() const {
-    return unfinished_globals_==0&&failed_globals_==0;
+    return unfinished_globals_==0&&failed_globals_==0&&!stats_.refresh_failed&&!stats_.refresh_unavailable;
 }
 std::string HostDriver::waiting_reason() const {
     if(!started_)return "HostNotStarted";
@@ -469,6 +540,7 @@ std::string HostDriver::waiting_reason() const {
         if(t.phase==RecoveryPhase::Draining&&!t.through)return "WaitingForProgramFailRoot";
         if(t.phase==RecoveryPhase::Draining&&!t.drain.empty())return "WaitingForOldAttemptResponses";
     }
+    if(!refresh_tasks_.empty())return "WaitingForRefresh";
     return "PendingDependenciesOrSendEligibility";
 }
 } // namespace hbf_eventlab

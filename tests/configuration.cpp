@@ -51,6 +51,135 @@ void bank_cache_configuration(){
     check(parse(effective.str()).execution.cache_allocation==CacheAllocation::EarlyReservation,"allocation roundtrip");
     check(!c.execution.raw_pages_per_bank && !c.execution.read_transfer.value &&
           c.execution.bank_release==BankRelease::FillComplete,"reference read pipeline");
+    auto extended=parse("[execution.core_data_link]\nmode=shared_link\nbandwidth_bytes_per_second=16000000000\n"
+                        "pipeline_latency_ps=20000\nscheduler=round_robin\n[execution.bank_cache]\n"
+                        "allocation_timing=sense_start\nvictim_hit_closure=transfer_start\n[execution.cache_fill]\nlatency_ps=40000\n");
+    std::ostringstream settings;
+    write_effective_configuration(settings,resolve_configuration(extended));
+    const auto e=parse(settings.str()).execution;
+    check(e.core_data_link.serialization()==Tick{256000} && e.core_data_link.pipeline_latency==Tick{20000} &&
+          e.core_data_link.scheduler==TransferScheduler::RoundRobin && e.cache_fill_latency==Tick{40000} &&
+          e.closure()==HitClosure::TransferStart && e.link_mode()==CoreLinkMode::SharedLink,"shared link roundtrip");
+    auto command=parse("[execution.core_command_link]\nmode=shared_link\nsense_occupancy_ps=16000\n"
+                       "program_occupancy_ps=12000\nerase_occupancy_ps=8000\npipeline_latency_ps=20000\n");
+    std::ostringstream saved;
+    write_effective_configuration(saved,resolve_configuration(command));
+    check(!command.execution.shared_wire(),"legacy command mode uses separate wires");
+    for(auto both:{extended,command}) {
+        apply_configuration_override(both,"execution.core_link.organization","shared");
+        rejects([&]{resolve_configuration(both);},"execution.core_link");
+    }
+    auto shared=extended;
+    shared.execution.core_command_link=command.execution.core_command_link;
+    apply_configuration_override(shared,"execution.core_link.organization","shared");
+    apply_configuration_override(shared,"execution.core_link.arbitration","data_first");
+    std::ostringstream combined;
+    write_effective_configuration(combined,resolve_configuration(shared));
+    const auto restored=parse(combined.str()).execution;
+    check(restored.shared_wire() && restored.core_link.arbitration==CoreArbitration::DataFirst,"shared wire roundtrip");
+    auto payload=shared;
+    apply_configuration_override(payload,"execution.program_data_link.mode","shared_link");
+    std::ostringstream data;
+    write_effective_configuration(data,resolve_configuration(payload));
+    check(parse(data.str()).execution.shared_program_data(),"program link roundtrip");
+    for(const auto* invalid:{"mode=auto","mode=ideal\ntransfer_ps=1","mode=shared_link",
+                             "mode=fixed_delay\ntransfer_ps=18446744073709551615"})
+        rejects([&]{resolve_configuration(parse(std::string("[execution.program_data_link]\n")+invalid+"\n"));},"execution.");
+    auto ecc=shared;
+    apply_configuration_override(ecc,"execution.ecc.mode","engine_pool");
+    rejects([&]{resolve_configuration(ecc);},"execution.ecc");
+    apply_configuration_override(ecc,"execution.ecc.latency_ps","80000");
+    apply_configuration_override(ecc,"execution.ecc.initiation_interval_ps","80001");
+    rejects([&]{resolve_configuration(ecc);},"execution.ecc");
+    apply_configuration_override(ecc,"execution.ecc.initiation_interval_ps","20000");
+    apply_configuration_override(ecc,"execution.ecc.scope","core_channel");
+    apply_configuration_override(ecc,"execution.ecc.scheduler","round_robin");
+    apply_configuration_override(ecc,"execution.ecc.engines","2");
+    std::ostringstream ecc_saved;
+    write_effective_configuration(ecc_saved,resolve_configuration(ecc));
+    const auto decoder=parse(ecc_saved.str()).execution.ecc;
+    check(decoder.mode==EccMode::EnginePool && decoder.engines==2 && decoder.latency.value==80000 &&
+          decoder.initiation_interval.value==20000 && decoder.scope==EccScope::CoreChannel &&
+          decoder.scheduler==TransferScheduler::RoundRobin,"ECC roundtrip");
+    ecc.execution.ecc.scope=EccScope::TsvGroup;
+    rejects([&]{resolve_configuration(ecc);},"execution.ecc");
+    auto buffered=shared;
+    apply_configuration_override(buffered,"execution.read_pipeline.bank_release","ecc_buffer_handoff");
+    rejects([&]{resolve_configuration(buffered);},"execution.ecc_buffer");
+    apply_configuration_override(buffered,"execution.ecc_buffer.mode","dedicated");
+    rejects([&]{resolve_configuration(buffered);},"execution.ecc_buffer");
+    apply_configuration_override(buffered,"execution.ecc_buffer.pages_per_pool","3");
+    rejects([&]{resolve_configuration(buffered);},"execution.ecc_buffer");
+    apply_configuration_override(buffered,"execution.ecc.mode","fixed_delay");
+    apply_configuration_override(buffered,"execution.ecc.latency_ps","1000");
+    apply_configuration_override(buffered,"execution.ecc_buffer.scope","core_channel");
+    apply_configuration_override(buffered,"execution.ecc_buffer.release","fill_start");
+    std::ostringstream buffer_saved;
+    write_effective_configuration(buffer_saved,resolve_configuration(buffered));
+    const auto parsed_buffer=parse(buffer_saved.str()).execution;
+    check(parsed_buffer.bank_release==BankRelease::EccBufferHandoff &&
+          parsed_buffer.ecc_buffer.mode==EccBufferMode::Dedicated && parsed_buffer.ecc_buffer.pages_per_pool==3 &&
+          parsed_buffer.ecc_buffer.scope==EccScope::CoreChannel &&
+          parsed_buffer.ecc_buffer.release==EccBufferRelease::FillStart,"ECC buffer roundtrip");
+    buffered.execution.ecc_buffer.scope=EccScope::TsvGroup;
+    rejects([&]{resolve_configuration(buffered);},"execution.ecc_buffer");
+    buffered.execution.ecc_buffer.mode=EccBufferMode::Unlimited;
+    rejects([&]{resolve_configuration(buffered);},"execution.ecc_buffer");
+    auto grouped=shared;
+    apply_configuration_override(grouped,"execution.tsv.mode","grouped");
+    rejects([&]{resolve_configuration(grouped);},"execution.tsv");
+    apply_configuration_override(grouped,"execution.tsv.scope","command_and_data");
+    apply_configuration_override(grouped,"execution.tsv.scheduler","fcfs");
+    apply_configuration_override(grouped,"device.topology.tsv_groups_per_ucie","1");
+    apply_configuration_override(grouped,"device.topology.core_channel_to_tsv_group","[0]");
+    std::ostringstream resolved;
+    write_effective_configuration(resolved,resolve_configuration(grouped));
+    const auto tsv=parse(resolved.str());
+    check(tsv.execution.grouped_commands() && tsv.execution.tsv.scheduler==TransferScheduler::Fcfs &&
+          tsv.device.topology.core_channel_to_tsv_group==std::vector<std::uint32_t>{0},"TSV roundtrip");
+    for(auto routes:{"[1]","[0,0]"}) {
+        auto bad=grouped;
+        apply_configuration_override(bad,"device.topology.core_channel_to_tsv_group",routes);
+        rejects([&]{resolve_configuration(bad);},"core_channel_to_tsv_group");
+    }
+    auto no_data=command;
+    no_data.execution.tsv.mode=TsvMode::Grouped;
+    rejects([&]{resolve_configuration(no_data);},"execution.tsv");
+    auto no_cmd=extended;
+    no_cmd.execution.tsv=grouped.execution.tsv;
+    rejects([&]{resolve_configuration(no_cmd);},"execution.tsv");
+    rejects([&]{apply_configuration_override(grouped,"execution.tsv.scheduler","unknown");},"scheduler");
+    const Geometry four{1,4,2,8,4,1};
+    CoreChannelTopologyConfiguration routes{4,{},2,{1,0,0,1}};
+    const CoreChannelTopology mapped(four,routes);
+    check(mapped.group(0)==1 && mapped.group(2)==0,"noncontiguous explicit groups");
+    routes.core_channel_to_tsv_group={0,0,0,0};
+    rejects([&]{routes.validate(four);},"unused");
+    routes.core_channel_to_tsv_group.clear();
+    check(routes.resolved_groups(four)==std::vector<std::uint32_t>{0,1,0,1},"modulo TSV routes");
+    auto cmd=parse(saved.str()).execution.core_command_link;
+    check(cmd.mode==CoreLinkMode::SharedLink && cmd.sense_occupancy==Tick{16000} &&
+          cmd.program_occupancy==Tick{12000} && cmd.erase_occupancy==Tick{8000} &&
+          cmd.pipeline_latency==Tick{20000},"command link roundtrip");
+    for(auto mode:{"ideal","fixed_delay","auto"}) {
+        auto bad=command;
+        apply_configuration_override(bad,"execution.core_command_link.mode",mode);
+        rejects([&]{resolve_configuration(bad);},"core_command_link");
+    }
+    apply_configuration_override(command,"execution.core_command_link.sense_occupancy_ps","18446744073709551615");
+    rejects([&]{resolve_configuration(command);},"overflow");
+    auto invalid=extended;
+    apply_configuration_override(invalid,"execution.read_pipeline.transfer_ps","1");
+    rejects([&]{resolve_configuration(invalid);},"transfer_ps");
+    invalid=extended;
+    apply_configuration_override(invalid,"execution.bank_cache.allocation_timing","data_ready");
+    rejects([&]{resolve_configuration(invalid);},"victim_hit_closure");
+    invalid=extended;
+    apply_configuration_override(invalid,"execution.core_data_link.bandwidth_bytes_per_second","0");
+    rejects([&]{resolve_configuration(invalid);},"bandwidth_bytes_per_second");
+    invalid=extended;
+    apply_configuration_override(invalid,"execution.cache_fill.latency_ps","18446744073709551615");
+    rejects([&]{resolve_configuration(invalid);},"overflow");
     auto piped=c;
     apply_configuration_override(piped,"execution.bank_cache.allocation","late_allocation");
     rejects([&]{resolve_configuration(piped);},"raw_buffer.pages_per_bank");
@@ -164,6 +293,22 @@ void buffers(){
     c.execution.buffers.egress.payload_bytes=64;c.execution.buffers.ingress.entries=0;rejects([&]{resolve_configuration(c);},"ingress_entries");
 }
 void timing(){
+    auto varied=parse("[execution.media_variation]\nsense_model=uniform\nsense_scope=per_operation\n"
+                      "sense_half_range_ps=500\nseed=18446744073709551615\n");
+    std::ostringstream out;write_effective_configuration(out,resolve_configuration(varied));
+    const auto v=parse(out.str()).execution.media_variation;
+    check(v.sense_model=="uniform" && v.sense_scope=="per_operation" &&
+          v.sense_half_range.value==500 && v.seed==UINT64_MAX,"variation round trip");
+    for(int i=0;i<5;++i) {
+        auto bad=varied;
+        auto& m=bad.execution.media_variation;
+        if(i==0)m.sense_model="normal";
+        if(i==1)m.sense_scope="per_bank";
+        if(i==2)m.sense_model="fixed";
+        if(i==3)m.sense_half_range=bad.execution.media_timing.sense;
+        if(i==4)bad.execution.media_timing.sense=Tick{UINT64_MAX-499};
+        rejects([&]{resolve_configuration(bad);},i==4?"overflow":"media_variation");
+    }
     auto c=one_channel();c.host.writes=WriteCommandMode::Burst4096;c.execution.media_timing.program=Tick{100};
     const auto first=run(c,{write()});c.execution.media_timing.program=Tick{200};const auto second=run(c,{write()});
     check(second.report.at.value-first.report.at.value==100,"timing config changes actual completion time");
@@ -184,6 +329,17 @@ void zeros(){
 }
 void policies(){
     auto config=one_channel();
+    {
+        auto cfg=config;
+        apply_configuration_override(cfg,"execution.clock.mode","independent_phase");
+        apply_configuration_override(cfg,"execution.clock.timer_resolution_ps","2000");
+        const auto c=resolve_configuration(cfg).values().execution.clock;
+        check(c.timer_wait(Tick{999000})==Tick{1000000} && c.timer_wait(Tick{1001000})==Tick{1002000},"timer resolution");
+        cfg.execution.clock.period=Tick{};
+        rejects([&]{resolve_configuration(cfg);},"clock");
+        cfg.execution.clock.period=Tick{1000};cfg.execution.clock.same_edge="unknown";
+        rejects([&]{resolve_configuration(cfg);},"clock");
+    }
     check(config.execution.sense_order==SenseOrder::ReadyRound,"simulated GPU branch defaults to ready rounds");
     apply_configuration_override(config,"execution.nand_scheduler.sense_order","ready_round");
     check(resolve_configuration(config).values().execution.sense_order==SenseOrder::ReadyRound,"ready round selectable");
@@ -223,6 +379,56 @@ void faults(){
     c.faults.fail_sequence={};c.faults.persistent_page=8;rejects([&]{resolve_configuration(c);},"outside geometry");
 }
 void roundtrip(){
+    auto sc=parse("[execution.sram]\nmode=shared\nscope=core_channel\nshared_ports=2\n"
+                  "shared_bandwidth_bytes_per_second=32000000000\nscheduler=round_robin\n"
+                  "max_consecutive=8\nfill_quantum_bytes=256\nmiss_return=readback\n");
+    std::ostringstream st;write_effective_configuration(st,resolve_configuration(sc));
+    const auto sr=parse(st.str()).execution.sram;
+    check(sr.mode=="shared" && sr.scope=="core_channel" && sr.shared_ports==2 && sr.max_consecutive==8 &&
+          sr.scheduler=="round_robin" && sr.miss_return=="readback" && sr.serialization(true).value==8000,
+          "finite SRAM roundtrip");
+    for(auto field:{"mode=unknown","scheduler=bad","scope=bad","shared_ports=0","read_ports=2",
+                    "fill_quantum_bytes=96","max_consecutive=0","shared_bandwidth_bytes_per_second=0","miss_return=bad"}) {
+        auto invalid=sc;
+        const std::string kv=field;
+        apply_configuration_override(invalid,"execution.sram."+kv.substr(0,kv.find('=')),kv.substr(kv.find('=')+1));
+        rejects([&]{resolve_configuration(invalid);},"sram");
+    }
+    auto refresh=parse("[host.refresh]\nmode=on_status\npolicy=deferred\nmax_active_tasks=2\nmax_defer_ps=123\n"
+                       "[execution.ecc_fault]\nmode=scripted\nscript=ecc_faults.csv\nrefresh_effect=until_refresh\n");
+    std::ostringstream refresh_ini;write_effective_configuration(refresh_ini,resolve_configuration(refresh));
+    const auto round=parse(refresh_ini.str());
+    check(round.host.refresh.mode=="on_status" && round.host.refresh.policy=="deferred" &&
+          round.host.refresh.max_active_tasks==2 && round.host.refresh.max_defer.value==123 &&
+          round.execution.ecc_fault.refresh_effect=="until_refresh","refresh roundtrip");
+    for(int i=0;i<4;++i) {
+        auto bad=refresh;
+        if(i==0)bad.host.refresh.policy="unsafe";
+        if(i==1)bad.host.refresh.mode="bad";
+        if(i==2)bad.host.refresh.max_active_tasks=0;
+        if(i==3)bad.execution.ecc_fault.refresh_effect="bad";
+        rejects([&]{resolve_configuration(bad);},"refresh");
+    }
+    auto fault=parse("[execution.ecc_fault]\nmode=stable_random\nseed=7\nretry_ppm=123\n"
+                     "[execution.read_retry]\nmode=host_managed\npage_protection=bounded_wait\nprotection_timeout_ps=456000\n[host.retry]\nmax_read_retries=8\n");
+    std::ostringstream cfg;write_effective_configuration(cfg,resolve_configuration(fault));
+    auto restored=parse(cfg.str());
+    check(restored.execution.ecc_fault.retry_ppm==123 && restored.execution.ecc_fault.seed==7 &&
+          restored.execution.read_retry.page_protection=="bounded_wait" &&
+          restored.execution.read_retry.protection_timeout.value==456000 &&
+          restored.host.max_read_retries==8 && restored.execution.read_retry.mode=="host_managed","fault roundtrip");
+    for(int k=0;k<4;++k) {
+        auto invalid=fault;
+        if(k==0) invalid.execution.read_retry.mode="device_managed";
+        if(k==1) invalid.execution.sense_order=SenseOrder::Accepted;
+        if(k==2) invalid.execution.read_retry.protection_timeout=Tick{0};
+        if(k==3) invalid.execution.read_retry.page_protection="unknown";
+        rejects([&]{resolve_configuration(invalid);},"page_protection");
+    }
+    fault.execution.ecc_fault.cecc_ppm=1000000;
+    rejects([&]{resolve_configuration(fault);},"ecc_fault");
+    fault.execution.ecc_fault={};fault.execution.read_retry.page_protection="none";fault.execution.read_retry.mode="bad";
+    rejects([&]{resolve_configuration(fault);},"read_retry");
     auto c=parse("\xEF\xBB\xBF[device]\nucie_speed_grade=2\n[device.geometry]\ndies_per_channel=4\n[host.retry]\nmax_pending_retries=7\n[output]\nstatistics_json=\"some folder/result.json\"\n[run]\nmax_tick_ps=none\n");
     std::ostringstream a;write_effective_configuration(a,resolve_configuration(c));
     std::ostringstream b;write_effective_configuration(b,resolve_configuration(parse(a.str())));

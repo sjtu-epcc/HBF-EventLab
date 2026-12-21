@@ -68,16 +68,16 @@ Host默认重试0x4失败命令，并在0x5排空后重发完整页；0x6/info1�
 ## 4. 介质、故障与维护边界
 
 - 使用 `DataToken` / `PageData` 保存符号身份，不模拟真实用户字节、NAND cell电荷、ECC位或无碰撞完整性校验。
-- 未实现CECC/UECC、读重试与刷新全流程、温度/热节流、完整Die故障门控、广域异步故障传播和完整erase-fail恢复。
+- 读 ECC 支持整页结果注入、Device 内部重试、Host 重发及可选的整块刷新。未实现实际纠错、刷新后前台重读、温度/热节流、完整Die故障门控、广域异步故障传播和完整erase-fail恢复。
 - 恢复范围采用从block起点到失败页的既定解释；相关章节差异保留在设计决策中。Host从自己的版本化保留区生成replay请求，不从NAND私有状态补齐缺失数据。
-- CLI没有自动refresh、zone-remap或wear-leveling workload；组件接口存在不等于端到端维护策略已经实现。
+- CLI支持 ECC 状态触发刷新，尚无周期巡检、zone-remap或wear-leveling workload；组件接口存在不等于端到端维护策略已经实现。
 - 块替换限制在同channel/die/bank；没有页级FTL、CMT/GTD访问模型、SSD GC或任意跨lane搬移。稀疏补偿预算和匹配机制是项目研究选择，不保证任意zone pair都能立即交换。
 
 ## 5. 协议、性能与规模边界
 
 当前按事务建模，写控制与数据关联一次提交；不实现逐拍AXI、AW/W独立乱序、完整AXI ID/user位编码、RRESP/BRESP映射或完整UCIe flit/credit协议。显式`read_group`只承载当前组序语义。
 
-Bank全程互斥、组头取数、每遍排空和逐页replay是保守基线。Die共享端口/总线未完整建模，Core Channel无限带宽/零延迟；Cache替换当前硬编码，不能宣称所有资源与策略均已插件化。
+Bank全程互斥、组头取数、每遍排空和逐页replay是保守基线。Die共享端口/总线未完整建模，Core Die Channel 可模拟命令与读数据独立或共线传输，方向切换代价为零，可在 Host Channel 内配置 TSV 分组，未计入写数据及额外的 TSV 流水级；Cache替换当前硬编码，不能宣称所有资源与策略均已插件化。
 
 固定NAND/Cache时延、控制服务字节、传播延迟、缓冲深度、演示几何和Host容量是模型参数。UCIe有效吞吐档位有规范来源，但不构成整条路径的硬件校准。Tick、命令计数、CTest墙钟耗时和C++容器内存分别属于不同指标，不能直接推导真实吞吐、功耗或面积。
 

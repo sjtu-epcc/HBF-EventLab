@@ -37,6 +37,7 @@ std::optional<CacheFill> BankCache::reserve_victim(BankKey bank) {
     // Rank the incoming page at victim selection, not at delayed installation.
     // Otherwise a hit on the other slot during sense changes the next victim
     // even when no request ever touched the reserved old page.
+    s.prior_age=s.age;
     s.age=checked_add(age_,1); age_=s.age;
     s.reserved=true;
     return CacheFill{bank,*victim,s.generation};
@@ -70,6 +71,14 @@ const BankCache::Slot& BankCache::get(CacheFill f) const {
 void BankCache::finish_fill(CacheFill f) {
     auto& s=get(f); if(!s.filling) throw std::logic_error("Cache fill completed twice");
     s.filling=false; --filling_; if(!s.fill_valid) s.tag.reset();
+}
+bool BankCache::cancel_reservation(CacheFill f) {
+    auto& s=get(f);
+    if(!s.reserved || s.filling) throw std::logic_error("invalid Cache reservation cancellation");
+    // Never resurrect a tag closed by Sense or invalidated by another operation.
+    s.reserved=s.closed=false;
+    if(s.tag) s.age=s.prior_age;
+    return s.tag.has_value();
 }
 void BankCache::cancel_fill(CacheFill f) { auto& s=get(f); if(!s.filling) throw std::logic_error("fill already ended");
     s.filling=false; --filling_; s.tag.reset(); }

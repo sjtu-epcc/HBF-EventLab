@@ -2,6 +2,7 @@
 #include "hbf_eventlab/policies/round_robin_interleaver.hpp"
 #include "hbf_eventlab/statistics/collector.hpp"
 #include <iostream>
+#include "hbf_eventlab/statistics/event_stream.hpp"
 #include <sstream>
 using namespace hbf_eventlab;
 namespace {
@@ -33,6 +34,21 @@ struct Fixture {
         check(r.host.drained()&&r.device.drained(),"closed loop drained");return r;
     }
 };
+void clock_boundaries() {
+    HostConfiguration hc;hc.hints=ReadHintMode::AllRegular;
+    ExecutionConfiguration c;c.clock.mode="independent_phase";c.clock.period=Tick{1711};
+    c.read_dispatch.threshold=0;
+    Fixture f(hc,c),plain(hc,c,1,8,Tick{10000000},256,false);
+    const std::vector<GlobalRequest> input{wr(1,0),rd(2,0,4096,{GlobalRequestId{1}})};
+    const auto r=f.run(input);
+    check(plain.run(input).at==r.at,"clock statistics are observational");
+    const auto clk=f.stats.summarize(r.at).clock;
+    check(clk.acceptance_edges && clk.timers && clk.timer_ps==266*clk.timers,"sampled expiry");
+    check(clk.margins==63 && clk.within_100ps<=clk.within_500ps && clk.within_500ps<=clk.within_1ns
+          && clk.within_1ns<=clk.within_5ns && clk.within_5ns<=clk.within_10ns,"cumulative boundary margins");
+    std::ostringstream out;f.stats.write_json(out,r.at,"Completed");
+    check(out.str().find("\"timer_wait_ps\"")!=std::string::npos,"clock summary");
+}
 void boundaries() {
     HostConfiguration hc;hc.writes=WriteCommandMode::Burst4096;
     Fixture f(hc);auto r=f.run({wr(1,0,4096,Tick{1000}),rd(2,0,64,{GlobalRequestId{1}})});
@@ -269,6 +285,167 @@ void bank_limit() {
     check(done.workload_success&&f.stats.bank_operations().size()==2&&f.stats.bank_operations().at(first).completed_at,
           "resume completes same erase identity then program");
 }
+void program_data_events() {
+    ExecutionConfiguration ec;
+    ec.core_data_link.mode=ec.program_data_link.mode=CoreLinkMode::SharedLink;
+    ec.core_data_link.bandwidth_bytes_per_second=8000000000ULL;
+    Fixture f({},ec);
+    f.run({wr(1,0)});
+    std::ostringstream lines,json;
+    StatisticsEventStream stream(lines,128);
+    const auto& events=f.stats.program_data_events();
+    check(events.size()==4 && events[3].at.value-events[0].at.value==512000,"payload stages");
+    for(const auto& e:events)stream.observe(e);
+    stream.finish(f.events.now(),"Completed");
+    f.stats.write_json(json,f.events.now(),"Completed");
+    const auto s=f.stats.summarize(f.events.now()).program_data;
+    check(s.pages==1 && s.bytes==4096 && s.observed_busy_ps==512000 && s.program_queued_ps==512000 && s.grants==1 &&
+          lines.str().find("program-data-arrived")!=std::string::npos &&
+          json.str().find("program_data_events")!=std::string::npos,"payload event export");
+}
+void sram_events() {
+    ExecutionConfiguration ec;
+    ec.sram.mode="shared";
+    ec.sram.shared_bandwidth_bytes_per_second=64000000000ULL;
+    ec.sram.fill_quantum_bytes=256;
+    ec.sram.miss_return="readback";
+    Fixture f({},ec);
+    f.run({wr(1,0),rd(2,0,64,{GlobalRequestId{1}}),rd(3,0,64,{GlobalRequestId{2}})});
+    std::ostringstream lines,json;
+    StatisticsEventStream stream(lines,128);
+    std::uint64_t end=0;
+    unsigned n=0;
+    for(const auto& e:f.stats.sram_grants()) {
+        stream.observe(e);
+        check(end<=e.at.value && e.ready.value<=e.at.value,"non-overlapping SRAM grants");
+        check(e.write==(n<16) && e.readback==(n==16) && e.bytes==(n<16?256:64) &&
+              e.offset==(n<16?n*256:0) && e.busy_ps==e.bytes*1000ULL/64,"segment and readback fields");
+        end=e.at.value+e.busy_ps;
+        ++n;
+    }
+    check(n==18,"one page, one readback, one hit");
+    stream.finish(f.events.now(),"Completed");
+    f.stats.write_json(json,f.events.now(),"Completed");
+    check(lines.str().find("SramGrant")!=std::string::npos &&
+          json.str().find("sram_grants")!=std::string::npos,"SRAM event export");
+}
+void ecc_buffer_events() {
+    ExecutionConfiguration ec;
+    ec.core_data_link.mode=CoreLinkMode::SharedLink;
+    ec.core_data_link.bandwidth_bytes_per_second=8000000000ULL;
+    ec.ecc.mode=EccMode::FixedDelay;
+    ec.ecc.latency=Tick{512000};
+    ec.bank_release=BankRelease::EccBufferHandoff;
+    ec.ecc_buffer={EccBufferMode::Dedicated,EccScope::HostChannel,1,EccBufferRelease::FillStart};
+    Fixture f({},ec);
+    f.run({wr(1,0),rd(2,0,64,{GlobalRequestId{1}})});
+    std::ostringstream lines,json;
+    StatisticsEventStream stream(lines,128);
+    std::vector<ReadStage> seen;
+    for(auto& e:f.stats.read_stages()) {
+        stream.observe(e);
+        if(!e.buffer) continue;
+        seen.push_back(e.stage);
+        const auto& b=*e.buffer;
+        check(b.capacity==1 && b.pool==0 && b.reserved==(seen.size()!=3) &&
+              b.occupied==(seen.size()==2),"post-transition occupancy");
+        if(e.stage==ReadStage::EccBufferArrived)
+            check(e.at==f.stats.bank_operations().at(e.ticket).completed_at,"Bank release at arrival");
+    }
+    check(seen==std::vector<ReadStage>{ReadStage::EccBufferReserved,ReadStage::EccBufferArrived,
+                                      ReadStage::EccBufferReleased},"buffer lifecycle");
+    stream.finish(f.events.now(),"Completed");
+    f.stats.write_json(json,f.events.now(),"Completed");
+    for(auto& text:{lines.str(),json.str()})
+        check(text.find("\"buffer_pool\":0")!=std::string::npos &&
+              text.find("\"buffer_occupied\":1")!=std::string::npos &&
+              text.find("ecc-buffer-released")!=std::string::npos,"ECC buffer exports");
+}
+void ecc_stages() {
+    ExecutionConfiguration ec;
+    ec.ecc={EccMode::EnginePool,EccScope::HostChannel,1,Tick{80000},Tick{20000},TransferScheduler::Fcfs};
+    Fixture f({},ec);
+    f.run({wr(1,0),rd(2,0,64,{GlobalRequestId{1}})});
+    const auto& stages=f.stats.read_stages();
+    std::ostringstream lines,json;
+    StatisticsEventStream stream(lines,128);
+    for(const auto& stage:stages) stream.observe(stage);
+    stream.finish(f.events.now(),"Completed");
+    f.stats.write_json(json,f.events.now(),"Completed");
+    check(stages.size()==10 && stages[4].stage==ReadStage::EccReady &&
+          stages[5].stage==ReadStage::EccStart && stages[5].ecc &&
+          stages[6].stage==ReadStage::EccFinish && stages[7].stage==ReadStage::DataReady &&
+          stages[6].at.value-stages[5].at.value==80000,"ECC stage order");
+    for(auto& text:{lines.str(),json.str()})
+        check(text.find("\"ecc_pool\":0")!=std::string::npos &&
+              text.find("\"initiation_interval_ps\":20000")!=std::string::npos,"ECC exports");
+}
+void core_stages() {
+    ExecutionConfiguration ec;
+    ec.core_link.organization=CoreOrganization::Shared;
+    ec.tsv={TsvMode::Grouped,TsvScope::CommandAndData,TransferScheduler::RoundRobin};
+    ec.core_command_link.mode=CoreLinkMode::SharedLink;
+    ec.core_command_link.sense_occupancy=Tick{16000};
+    ec.core_command_link.pipeline_latency=Tick{20000};
+    ec.core_data_link.mode=CoreLinkMode::SharedLink;
+    ec.core_data_link.bandwidth_bytes_per_second=16000000000ULL;
+    ec.core_data_link.pipeline_latency=Tick{20000};
+    ec.cache_fill_latency=Tick{40000};
+    ec.raw_pages_per_bank=1;
+    ec.bank_release=BankRelease::RawBufferHandoff;
+    Fixture f({},ec);
+    f.run({wr(1,0),rd(2,0,64,{GlobalRequestId{1}})});
+    const auto& stages=f.stats.read_stages();
+    const std::vector<ReadStage> order{ReadStage::SenseFinish,ReadStage::TransferReady,
+        ReadStage::TransferStart,ReadStage::TransferFinish,ReadStage::DataReady,ReadStage::FillStart,
+        ReadStage::FillComplete};
+    check(stages.size()==order.size(),"one full transfer");
+    std::ostringstream lines,json;
+    StatisticsEventStream stream(lines,128);
+    const auto& tsv=f.stats.tsv_grants();
+    check(tsv.size()==2 && tsv.front().command && !tsv.back().command &&
+          tsv.back().wire_ps==256000 && tsv.back().eligible_channels==1,"TSV event scope");
+    for(const auto& e:tsv) stream.observe(e);
+    const auto& grants=f.stats.core_link_grants();
+    check(grants.size()==2 && grants[0].selected_class=="command" && grants[1].selected_class=="data" &&
+          grants[1].previous_class=="command" && grants[1].ticket==grants[0].ticket,"zero occupancy bypass");
+    for(const auto& e:grants) stream.observe(e);
+    const auto& commands=f.stats.core_commands();
+    check(commands.size()==9,"three command stages for each operation");
+    check(commands[3].kind==MediaOperationKind::Program && commands[3].at<commands[5].at &&
+          f.stats.dlu_contexts().begin()->second.program_started_at==commands[5].at,
+          "programming excludes command flight");
+    for(std::size_t i=0;i<commands.size();++i) {
+        const auto& e=commands[i];
+        check(unsigned(e.stage)==i%3 && commands[i-i%3].ticket==e.ticket,"command stage order");
+        if(e.stage==CommandStage::Arrived)
+            check(f.stats.bank_operations().at(e.ticket).issued_at==e.at,"media follows arrival");
+        stream.observe(e);
+    }
+    for(std::size_t i=0;i<order.size();++i) {
+        auto& e=stages[i];
+        check(e.ticket==stages.front().ticket && e.stage==order[i] && !e.channel && !e.core_channel,
+              "stable transfer identity");
+        stream.observe(e);
+    }
+    stream.finish(f.events.now(),"Completed");
+    check(stages[2].candidates==1 && stages.back().at.value-stages[0].at.value==316000 &&
+          f.stats.bank_operations().at(stages[0].ticket).completed_at==stages[0].at,"handoff precedes fill");
+    f.stats.write_json(json,f.events.now(),"Completed");
+    check(json.str().find("\"tsv_grants\":[{")!=std::string::npos &&
+          lines.str().find("\"type\":\"TSVGrant\"")!=std::string::npos,"TSV grant exports");
+    check(json.str().find("\"core_link_grants\":[{")!=std::string::npos &&
+          lines.str().find("\"type\":\"CoreLinkGrant\"")!=std::string::npos,"wire grant exports");
+    check(json.str().find("\"core_commands\":[{")!=std::string::npos &&
+          lines.str().find("\"type\":\"CoreCommand\"")!=std::string::npos,"command stage exports");
+    check(json.str().find("\"read_stages\":[{")!=std::string::npos &&
+          lines.str().find("\"type\":\"ReadStage\"")!=std::string::npos,"read stage exports");
+    for(auto stage:order) {
+        auto name=read_stage_name(stage);
+        check(lines.str().find(name)!=std::string::npos && json.str().find(name)!=std::string::npos,
+              "stream and JSON stage");
+    }
+}
 void bank_guards() {
     StatisticsCollector s;const PhysicalNandAddress a{0,0,0,0,0,0},b{0,0,1,0,0,0};
     rejects([&]{s.observe(StatBankOperationStarted{0,MediaOperationKind::Erase,a,Tick{10}});});
@@ -295,11 +472,11 @@ void stalled() {
 }
 } // namespace
 int main(int argc,char** argv) {
-    const std::map<std::string,void(*)()> tests{{"boundaries",boundaries},{"cross_global_burst",cross_global_burst},
+    const std::map<std::string,void(*)()> tests{{"clock_boundaries",clock_boundaries},{"boundaries",boundaries},{"cross_global_burst",cross_global_burst},
         {"multi_channel",multi_channel},{"pending_retry",pending_retry},{"timeout_retry",timeout_retry},{"replay",replay},
         {"unfinished_resume",unfinished_resume},{"ingress_wait",ingress_wait},{"cancelled_future",cancelled_future},
         {"mismatch",mismatch},{"partial_future_cancel",partial_future_cancel},{"backpressure",backpressure},{"observational",observational},{"event_time",event_time},
-        {"zero_and_status",zero_and_status},{"guards_empty",guards_empty},{"stalled",stalled},{"bank_lifetime",bank_lifetime},{"bank_limit",bank_limit},{"bank_guards",bank_guards}};
+        {"zero_and_status",zero_and_status},{"guards_empty",guards_empty},{"stalled",stalled},{"bank_lifetime",bank_lifetime},{"bank_limit",bank_limit},{"program_data_events",program_data_events},{"sram_events",sram_events},{"ecc_buffer_events",ecc_buffer_events},{"ecc_stages",ecc_stages},{"core_stages",core_stages},{"bank_guards",bank_guards}};
     try {if(argc!=2||!tests.count(argv[1]))throw std::invalid_argument("unknown test");
         tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<" ("<<checks<<" checks)\n";return 0;
     } catch(const std::exception& e){std::cerr<<"FAIL "<<(argc>1?argv[1]:"")<<": "<<e.what()<<'\n';return 1;}

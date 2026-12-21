@@ -133,25 +133,72 @@ void StatisticsCollector::record(const StatAttemptAdvanced& e) {
 void StatisticsCollector::record(const StatAttemptDelivered& e) {
     auto& a=attempts_.at(e.id);
     require(a.accepted && !a.delivered && e.op==a.command.op,"statistics: invalid delivery");
-    (void)elapsed(e.at,*a.accepted);a.delivered=e.at;a.status=e.status;note(e.at);
+    (void)elapsed(e.at,*a.accepted);a.delivered=e.at;a.status=e.status;a.additional_info=e.additional_info;note(e.at);
 }
 void StatisticsCollector::record(const StatAttemptAssessed& e) {
     auto& a=attempts_.at(e.id);require(a.delivered && !a.assessed,"statistics: invalid Host assessment");
     (void)elapsed(e.at,*a.delivered);a.assessed=e.at;a.host_success=e.success;note(e.at);
 }
+void StatisticsCollector::record(const StatClockBoundary& e) {
+    require(e.count && !(e.edge<e.at),"invalid clock boundary");
+    const auto wait=e.edge.value-e.at.value;
+    auto add=[&](auto& count,auto& total){++count;total=checked_add(total,wait);};
+    switch(e.stage) {
+    case ClockStage::Acceptance:add(clock_.acceptance_edges,clock_.acceptance_ps);break;
+    case ClockStage::Timer:add(clock_.timers,clock_.timer_ps);break;
+    case ClockStage::Nand:add(clock_.nand_edges,clock_.nand_ps);break;
+    default:throw std::logic_error("unknown clock stage");
+    }
+    note(e.stage==ClockStage::Timer?e.edge:e.at);
+}
+void StatisticsCollector::record(const StatRefresh& e) {
+    note(e.at);refresh_events_.push_back(e);
+}
 StatisticsSummary StatisticsCollector::summarize(Tick at) const {
     require(!(at<latest_),"statistics: snapshot predates observed events");
-    StatisticsSummary s;s.at=at;
+    StatisticsSummary s;s.at=at;s.clock=clock_;
+    for(const auto& e:refresh_events_) {
+        ++s.refresh_counts[e.action];
+        s.refresh_bytes=checked_add(s.refresh_bytes,e.bytes);
+    }
+    for(const auto& e:program_data_) {
+        auto& p=s.program_data;
+        switch(e.stage) {
+        case ProgramDataStage::Ready: ++p.ready; break;
+        case ProgramDataStage::Grant:
+            ++p.grants;
+            p.wait_ps=checked_add(p.wait_ps,e.wait_ps);
+            p.write_wait_read_ps=checked_add(p.write_wait_read_ps,e.opposite_ps);
+            p.observed_busy_ps=checked_add(p.observed_busy_ps,std::min(e.busy_ps,at.value-e.at.value));
+            break;
+        case ProgramDataStage::Serialized: break;
+        case ProgramDataStage::Arrived: ++p.pages; p.bytes=checked_add(p.bytes,dlu_bytes); break;
+        case ProgramDataStage::ReadInterference:
+            p.read_wait_write_ps=checked_add(p.read_wait_write_ps,e.opposite_ps); break;
+        }
+    }
+    for(const auto& e:sram_grants_) {
+        auto& r=s.sram;
+        ++r.grants;
+        auto& bytes=e.write?r.write_bytes:r.read_bytes;
+        bytes=checked_add(bytes,e.bytes);
+        r.wait_ps=checked_add(r.wait_ps,e.at.value-e.ready.value);
+        r.observed_busy_ps=checked_add(r.observed_busy_ps,std::min(e.busy_ps,at.value-e.at.value));
+        r.forced+=e.forced;
+        r.contested+=e.contested;
+        r.readbacks+=e.readback;
+    }
     s.pending_channels=pending_summary(at);
     for(auto op:{Op::Read,Op::Write}) {s.globals[op];s.logical_work[op];s.attempts[op];}
     std::map<std::string,std::vector<std::uint64_t>> samples;
     std::map<LogicalWorkId,Tick> first_handoff;
     for(const auto& entry:attempts_) {
         const auto& a=entry.second;const auto op=a.command.op;
-        const auto result=!a.status?LogicalResult::Pending:*a.status==0?LogicalResult::Success:LogicalResult::Failed;
+        const bool ok=a.status && (op==Op::Read?valid_read_data(static_cast<ReadStatus>(*a.status)):*a.status==0);
+        const auto result=!a.status?LogicalResult::Pending:ok?LogicalResult::Success:LogicalResult::Failed;
         count(s.attempts[op],result);s.replay_attempts+=a.replay;s.retried_unit_attempts+=a.unit_attempt>1;
         if(a.status)++s.responses[{op,*a.status}];
-        if(a.status && *a.status==0 && a.host_success && !*a.host_success)++s.host_verification_failures;
+        if(ok && a.host_success && !*a.host_success)++s.host_verification_failures;
         for(auto id:a.work) {auto it=first_handoff.find(id);if(it==first_handoff.end()||a.handoff<it->second)first_handoff[id]=a.handoff;}
         const std::string prefix=std::string(op_name(op))+".attempt."+outcome(result)+".";
         const auto add=[&](const char* metric,std::optional<Tick> end,std::optional<Tick> start) {
@@ -181,12 +228,19 @@ StatisticsSummary StatisticsCollector::summarize(Tick at) const {
     for(const auto& entry:dlus_) {
         const auto& d=entry.second;
         const std::string prefix=std::string("dlu_context.")+(d.termination?to_string(*d.termination):"active")+".";
+        if(d.program_queued_at && d.program_started_at)
+            s.program_data.program_queued_ps=checked_add(s.program_data.program_queued_ps,
+                elapsed(*d.program_started_at,*d.program_queued_at));
         if(d.ready_at)samples[prefix+"assembly"].push_back(elapsed(*d.ready_at,d.opened_at));
         if(d.program_started_at)samples[prefix+"ready_wait"].push_back(elapsed(*d.program_started_at,*d.ready_at));
         if(d.retired_at) {
             samples[prefix+"residence"].push_back(elapsed(*d.retired_at,d.opened_at));
             if(d.program_started_at)samples[prefix+"program"].push_back(elapsed(*d.retired_at,*d.program_started_at));
         }
+    }
+    for(const auto& entry:bank_operations_) {
+        const auto service=entry.second.sense_service_ps;
+        if(service) samples["read.sense.service"].push_back(service);
     }
     for(auto& entry:samples)s.latency.emplace(entry.first,summarize_samples(entry.second));
     return s;
@@ -198,6 +252,33 @@ void StatisticsCollector::write_json(std::ostream& destination,Tick at,const std
     out<<"{\"schema_version\":"<<schema_version<<",\"time_unit\":\"tick\",\"at\":"<<at.value<<",\"stop_reason\":"<<quote(stop)
        <<",\"summary\":{\"globals\":";counts_json(out,s.globals);
     out<<",\"logical_work\":";counts_json(out,s.logical_work);out<<",\"attempts\":";counts_json(out,s.attempts);
+    const auto& clk=s.clock;
+    if(clk.acceptance_edges || clk.timers || clk.nand_edges || clk.margins)
+        out<<",\"clock\":{\"acceptance_edges\":"<<clk.acceptance_edges<<",\"acceptance_wait_ps\":"<<clk.acceptance_ps
+           <<",\"timers\":"<<clk.timers<<",\"timer_wait_ps\":"<<clk.timer_ps
+           <<",\"nand_edges\":"<<clk.nand_edges<<",\"nand_wait_ps\":"<<clk.nand_ps
+           <<",\"margin_samples\":"<<clk.margins<<",\"same_edge_arrivals\":"<<clk.same_edge
+           <<",\"within_100ps\":"<<clk.within_100ps<<",\"within_500ps\":"<<clk.within_500ps
+           <<",\"within_1ns\":"<<clk.within_1ns<<",\"within_5ns\":"<<clk.within_5ns
+           <<",\"within_10ns\":"<<clk.within_10ns<<"}";
+    if(s.program_data.ready) {
+        const auto& p=s.program_data;
+        out<<",\"program_data\":{\"program_queued_ps\":"<<p.program_queued_ps<<",\"ready\":"<<p.ready<<",\"grants\":"<<p.grants
+           <<",\"pages\":"<<p.pages<<",\"bytes\":"<<p.bytes<<",\"wait_ps\":"<<p.wait_ps
+           <<",\"observed_busy_ps\":"<<p.observed_busy_ps<<",\"read_wait_write_ps\":"<<p.read_wait_write_ps
+           <<",\"write_wait_read_ps\":"<<p.write_wait_read_ps<<"}";
+    }
+    if(s.sram.grants) {
+        const auto& r=s.sram;
+        out<<",\"sram\":{\"grants\":"<<r.grants<<",\"read_bytes\":"<<r.read_bytes
+           <<",\"write_bytes\":"<<r.write_bytes<<",\"readbacks\":"<<r.readbacks<<",\"wait_ps\":"<<r.wait_ps
+           <<",\"observed_busy_ps\":"<<r.observed_busy_ps<<",\"contested\":"<<r.contested<<",\"forced\":"<<r.forced<<"}";
+    }
+    if(!s.refresh_counts.empty()) {
+        out<<",\"refresh\":{\"write_bytes\":"<<s.refresh_bytes;
+        for(const auto& item:s.refresh_counts)out<<","<<quote(item.first)<<":"<<item.second;
+        out<<"}";
+    }
     out<<",\"replay_attempts\":"<<s.replay_attempts<<",\"retried_unit_attempts\":"<<s.retried_unit_attempts
        <<",\"host_verification_failures\":"<<s.host_verification_failures<<",\"responses\":[";
     bool comma=false;
@@ -245,10 +326,29 @@ void StatisticsCollector::write_json(std::ostream& destination,Tick at,const std
         out<<",\"accepted\":";time_json(out,a.accepted);out<<",\"delivered\":";time_json(out,a.delivered);
         out<<",\"assessed\":";time_json(out,a.assessed);out<<",\"status\":";
         if(a.status)out<<unsigned(*a.status);else out<<"null";
+        if(a.command.retry_stage) out<<",\"retry_stage\":"<<unsigned(a.command.retry_stage);
+        if(a.command.op==Op::Read && a.additional_info) out<<",\"additional_info\":"<<unsigned(a.additional_info);
         out<<",\"host_success\":";if(a.host_success)out<<(*a.host_success?"true":"false");else out<<"null";
         out<<",\"work_ids\":[";bool sep=false;for(auto id:a.work){if(sep)out<<',';sep=true;out<<id.value;}out<<"]}";
     }
-    out<<']';write_pending_json(out,at);write_bank_json(out,at);write_read_json(out);out<<"}\n";destination<<out.str();
+    out<<']';
+    if(!refresh_events_.empty()) {
+        out<<",\"refresh_events\":[";
+        bool first=true;
+        for(const auto& e:refresh_events_) {
+            if(!first)out<<',';
+            first=false;
+            out<<"{\"at\":"<<e.at.value<<",\"task\":"<<e.task<<",\"channel\":"<<e.block.channel
+               <<",\"die\":"<<e.block.die<<",\"bank\":"<<e.block.bank<<",\"block\":"<<e.block.block
+               <<",\"content\":"<<e.content<<",\"action\":"<<quote(e.action)<<",\"page\":"<<e.page
+               <<",\"status\":"<<unsigned(e.status)<<",\"reason\":"<<unsigned(e.reason)
+               <<",\"bytes\":"<<e.bytes<<",\"attempt\":";
+            if(e.attempt)out<<e.attempt->value;else out<<"null";
+            out<<'}';
+        }
+        out<<']';
+    }
+    write_pending_json(out,at);write_bank_json(out,at);write_read_json(out);out<<"}\n";destination<<out.str();
     if(!destination)throw std::runtime_error("statistics: JSON output failed");
 }
 } // namespace hbf_eventlab

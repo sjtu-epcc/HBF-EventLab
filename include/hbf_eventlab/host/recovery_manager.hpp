@@ -15,6 +15,7 @@ struct RecoveryTask {
     std::uint64_t pass=0;
     PageId page=0;
     bool pass_accepted=false;
+    bool refresh=false;
     std::string failure;
 };
 class RecoveryManager {
@@ -22,6 +23,8 @@ public:
     explicit RecoveryManager(std::uint32_t max_passes):limit_(max_passes) {}
     RecoveryTask& notice(ContentKey,std::uint64_t failed_pass,std::optional<PageId> root,
                          const std::set<CommandId>& unsettled);
+    // Start a full, preflighted maintenance pass without fabricating a write failure.
+    RecoveryTask& start_refresh(ContentKey,PageId last,std::uint64_t pass);
     void settled(LogicalBlockKey,CommandId);
     RecoveryTask* active(ContentKey);
     const std::map<ContentKey,RecoveryTask>& tasks() const {return tasks_;}

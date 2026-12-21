@@ -21,6 +21,9 @@ struct Fixture {
     void drain(GpuPageController& gpu){events.run();check(gpu.drained()&&host.activity().drained()&&device.activity().drained(),"actors did not drain");}
 };
 int main(int argc,char** argv){try{
+    GpuControllerConfiguration grid;grid.issue_hz=1410000000;
+    check(grid.issue_edge(Tick{710})==Tick{710} && grid.issue_edge(Tick{7092198})==Tick{7092199}
+          && grid.issue_edge(Tick{1000000000001ULL})==Tick{1000000000710ULL},"absolute rational grid");
     std::string mode=argc==2?argv[1]:"";
     const bool burst=mode.rfind("burst_",0)==0;
     if(burst)mode=mode.substr(6);

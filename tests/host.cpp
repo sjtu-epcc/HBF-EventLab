@@ -1,6 +1,7 @@
 #include "hbf_eventlab/runtime/simulation_runner.hpp"
 #include "hbf_eventlab/policies/round_robin_interleaver.hpp"
 #include "hbf_eventlab/adapters/workload_reader.hpp"
+#include "hbf_eventlab/statistics/collector.hpp"
 #include <iostream>
 #include <sstream>
 using namespace hbf_eventlab;
@@ -56,6 +57,273 @@ struct Fixture {
     }
     const RecoveryTask& task(){return host.recovery().tasks().at({{0,0,0,0},1});}
 };
+ExecutionConfiguration fault_config(bool host) {
+    ExecutionConfiguration c;
+    c.ecc_fault.mode="scripted";c.ecc_fault.script="ecc_faults.csv";
+    c.read_retry.mode=host?"host_managed":"device_managed";
+    c.read_retry.retry_setup=Tick{9000};
+    c.ecc.mode=EccMode::FixedDelay;c.ecc.latency=Tick{30000};
+    return c;
+}
+void ecc_retry() {
+    std::vector<std::uint64_t> reference;
+    for(bool host:{false,true}) for(bool varied:{false,true}) {
+        StatisticsCollector stats;
+        HostConfiguration hc;hc.writes=WriteCommandMode::Burst4096;hc.read_retry_delay=Tick{7000};
+        auto c=fault_config(host);
+        if(varied)c.media_variation={"uniform","per_operation",Tick{10000},17};
+        Fixture f(hc,c,1,1);
+        f.host.set_statistics_sink(stats);f.device.set_statistics_sink(stats);
+        auto request=rd(2,0,64,{GlobalRequestId{1}});request.group=3;
+        f.run({wr(1,0),request});
+        const auto& d=f.device.statistics();
+        check(d.senses==3 && d.ecc_decodes==3 && d.retry_senses==2 && d.fills_completed==1 &&
+              d.retry_transfer_bytes==8192 && d.retry_ecc_service_ps==60000,"physical retry accounting");
+        if(varied) {
+            std::vector<std::uint64_t> samples;
+            for(const auto& item:stats.bank_operations()) {
+                const auto& op=item.second;
+                if(op.kind!=MediaOperationKind::Read)continue;
+                samples.push_back(op.sense_service_ps);
+                check(op.sense_ordinal==samples.size(),"one sample per physical retry");
+            }
+            if(!host)reference=samples;
+            check(samples.size()==3 && samples==reference,"retry stream independent of owner");
+            const auto s=stats.summarize(f.events.now()).latency.at("read.sense.service");
+            check(s.count==3 && s.min==d.sense_min_ps && s.max==d.sense_max_ps,"retry distribution");
+        }
+        check(f.host.statistics().read_retry_commands==(host?2:0),"Host reissues only in host mode");
+        std::vector<unsigned> stages,ids;
+        for(const auto& r:stats.read_stages()) if(r.decode) {
+            stages.push_back(r.decode->stage);
+            ids.push_back(unsigned(r.decode->attempt.value));
+        }
+        check(stages==std::vector<unsigned>{0,5,2} && (ids.front()!=ids.back())==host,"stage copied verbatim");
+        check(stats.summarize(f.events.now()).attempts.at(Op::Read).total==(host?3:1),"command count");
+    }
+}
+void ecc_protection() {
+    for(bool enabled:{false,true}) {
+        auto c=fault_config(true);
+        if(enabled)c.read_retry.page_protection="bounded_wait";
+        HostConfiguration hc;hc.writes=WriteCommandMode::Burst4096;hc.read_retry_delay=Tick{200000};
+        StatisticsCollector stats;
+        Fixture f(hc,c);
+        f.host.set_statistics_sink(stats);f.device.set_statistics_sink(stats);
+        f.run({wr(1,0),rd(2,0,512,{GlobalRequestId{1}})});
+        const auto& d=f.device.statistics();
+        if(!enabled) {
+            check(d.senses>3 && !d.protection_opens,"independent retry baseline");
+            continue;
+        }
+        check(d.senses==3 && d.fills_completed==1 && d.cache_hits==7 &&
+              f.host.statistics().read_retry_commands==2,"one physical stage chain and seven hits");
+        check(d.protection_opens==2 && d.protection_handoffs==2 && !d.protection_timeouts &&
+              d.protection_waiters>=7 && d.protection_duration_ps>=400000,"guard lifecycle");
+        unsigned waits=0,ends=0;
+        for(const auto& e:stats.read_stages()) if(e.protection) {
+            if(e.stage==ReadStage::ProtectionWait) ++waits;
+            if(e.stage==ReadStage::ProtectionHandoff) ++ends;
+        }
+        check(waits==d.protection_waiters && ends==2,"protection observations");
+    }
+}
+void ecc_protection_saturated() {
+    auto c=fault_config(true);c.read_retry.page_protection="bounded_wait";
+    HostConfiguration hc;hc.writes=WriteCommandMode::Burst4096;
+    Fixture f(hc,c,1,1);
+    f.run({wr(1,0),rd(2,0,4096,{GlobalRequestId{1}})});
+    const auto& d=f.device.statistics();
+    check(d.protection_credit_exits>0 && d.protection_timeouts==0,"full RX must not depend on timer");
+}
+void ecc_protection_ordered() {
+    auto c=fault_config(true);c.read_retry.page_protection="bounded_wait";
+    HostConfiguration hc;hc.writes=WriteCommandMode::Burst4096;
+    Fixture f(hc,c);
+    auto r=rd(2,0,128,{GlobalRequestId{1}});r.group=7;
+    f.run({wr(1,0),r});
+    check(!f.device.statistics().protection_opens && f.device.statistics().protection_group_skips>0,
+          "ordered head never depends on its own later retry");
+}
+void ecc_warning() {
+    for(unsigned kind:{1u,2u}) {
+        StatisticsCollector stats;
+        Fixture f({},fault_config(false));
+        f.host.set_statistics_sink(stats);f.device.set_statistics_sink(stats);
+        std::vector<RefreshNotice> notices;
+        f.host.set_refresh_handler([&](const RefreshNotice& n){notices.push_back(n);});
+        f.run({wr(1,0,12288),rd(2,4096*kind,64,{GlobalRequestId{1}})},kind==2);
+        check(notices.size()==1 && notices.front().reason==kind && notices.front().page==kind &&
+              notices.front().expected_content==1 && notices.front().status==(kind==1?ReadStatus::RefreshRequired:
+              ReadStatus::CorrectedWarning),"Refresh metadata");
+        check(stats.summarize(f.events.now()).attempts.at(Op::Read).success==(kind==2),"warning data valid");
+        check(f.device.statistics().fills_completed==(kind==2) && !f.host.statistics().recovery_tasks,
+              "no fill on UECC or implicit write replay");
+    }
+    auto c=fault_config(false);
+    Fixture mismatch({},c);
+    mismatch.run({wr(1,0,12288),rd(2,8192,64,{GlobalRequestId{1}},9)},false);
+    check(mismatch.host.results().at(GlobalRequestId{2}).reason=="DataMismatch","CECC still verifies token");
+}
+void ecc_exhaustion() {
+    for(bool host:{false,true}) for(unsigned budget:{0u,1u}) {
+        auto c=fault_config(host);c.read_retry.max_device_retries=budget;
+        HostConfiguration hc;hc.max_read_retries=budget;
+        Fixture f(hc,c);
+        f.run({wr(1,0),rd(2,0,64,{GlobalRequestId{1}})},false);
+        check(f.device.statistics().senses==budget+1 && !f.device.statistics().fills_completed,"bounded retry");
+        check(f.host.statistics().refresh_notices==!host && f.host.statistics().read_retry_exhausted==host &&
+              f.device.statistics().device_retry_exhausted==!host,"host exhaustion never invents UECC");
+    }
+}
+HostConfiguration maintenance(std::string policy="immediate") {
+    HostConfiguration h;h.writes=WriteCommandMode::Burst4096;
+    h.refresh.mode="on_status";h.refresh.policy=policy;
+    return h;
+}
+void refresh_parallel() {
+    for(unsigned limit:{1u,2u}) {
+        auto h=maintenance();h.refresh.max_active_tasks=limit;
+        h.max_resident_fragments=128;
+        ExecutionConfiguration e;e.ecc_fault.mode="stable_random";e.ecc_fault.cecc_ppm=1000000;
+        StatisticsCollector stats;
+        Fixture f(h,e,2);
+        f.host.set_statistics_sink(stats);f.device.set_statistics_sink(stats);
+        f.host.start_incremental();
+        for(unsigned i=0;i<8;++i) {
+            auto r=wr(i+1,8192*i,8192);r.not_before=f.events.now();
+            f.host.submit(r);f.events.run();
+        }
+        auto a=rd(20,0,4096),b=rd(21,4096,4096);
+        a.not_before=b.not_before=f.events.now();
+        f.host.submit({a,b});f.events.run();
+        unsigned held=0,peak=0;
+        for(const auto& x:stats.refresh_events()) {
+            if(x.action=="drain")peak=std::max(peak,++held);
+            if(x.action=="completed")--held;
+        }
+        check(!held && peak==limit && f.host.statistics().refresh_completed==2 &&
+              !f.host.storage().units && f.host.activity().drained() && f.device.activity().drained() &&
+              f.host.workload_success(),"bounded refresh, independent of foreground input budget");
+    }
+}
+void refresh_full() {
+    for(bool payload:{false,true})for(bool burst:{true,false})for(bool persistent:{false,true}) {
+        auto h=maintenance();
+        if(!burst)h.writes=WriteCommandMode::Fragment64;
+        auto e=fault_config(false);
+        if(!persistent)e.ecc_fault.refresh_effect="until_refresh";
+        if(payload) {
+            e.core_data_link.mode=e.program_data_link.mode=CoreLinkMode::SharedLink;
+            e.core_data_link.bandwidth_bytes_per_second=8000000000ULL;
+        }
+        StatisticsCollector stats;
+        Fixture f(h,e);
+        f.host.set_statistics_sink(stats);f.device.set_statistics_sink(stats);
+        unsigned done=0;f.host.set_completion_handler([&](const GlobalCompletion&){++done;});
+        f.host.start_incremental({wr(1,0,32768),rd(2,8192,64,{GlobalRequestId{1}})});
+        f.events.run();
+        auto& s=f.host.statistics();
+        check(f.host.activity().drained()&&f.device.activity().drained()&&done==2,"initial refresh drained");
+        check(s.refresh_completed==1 && s.refresh_commands==(burst?8u:512u) && s.refresh_bytes==32768 &&
+              !s.recovery_tasks && !s.replay_passes && f.device.statistics().programs==16 &&
+              f.device.statistics().erases==2 && !f.host.storage().work,"one block");
+        check(stats.summarize(f.events.now()).refresh_bytes==32768 && s.last_global<s.last_refresh,"refresh stats");
+        check(stats.summarize(f.events.now()).program_data.bytes==(payload?65536u:0u),"initial and refresh payload");
+        unsigned page=0;
+        for(const auto& x:stats.refresh_events())if(x.action=="page_complete")check(x.page==page++,"ascending refresh");
+        check(page==8,"all pages");
+        auto r=rd(3,8192);r.not_before=f.events.now();f.host.submit(r);f.events.run();
+        check(s.refresh_completed==(persistent?2u:1u) && done==3 && f.host.workload_success() &&
+              !f.host.storage().units && f.host.activity().drained(),"fault lifetime and no duplicated globals");
+    }
+}
+void refresh_merge() {
+    auto h=maintenance("deferred");
+    Fixture f(h,fault_config(false));
+    f.run({wr(1,0,32768),rd(2,8192,64,{GlobalRequestId{1}}),
+           rd(3,4096,64,{GlobalRequestId{2}})},false);
+    const auto& s=f.host.statistics();
+    check(s.refresh_queued==1 && s.refresh_merged==1 && s.refresh_upgrades==1 &&
+          s.refresh_completed==1 && s.logical_failed==1 && s.refresh_commands==8,"UECC upgrades but original read fails");
+}
+void refresh_source() {
+    for(int mode=0;mode<5;++mode) {
+        auto h=maintenance();h.retained_fragments=mode==3?512:511;
+        Fixture f(h,fault_config(false));
+        if(mode==1 || mode==2 || mode==4)f.host.set_refresh_source([mode](ContentKey k,PageId page,std::uint32_t i) {
+            GlobalByteAddress a{4096ull*page+i*64+(mode==4?4096ull*1000:0)};
+            return RetainedFragment{a,token_for(k.content+(mode==1 && page==7 && i==63),a)};
+        });
+        f.run({wr(1,0,mode==3?12288:32768),rd(2,8192,64,{GlobalRequestId{1}})},mode==2);
+        check(f.host.statistics().refresh_unavailable==(mode==2?0u:1u) &&
+              f.device.statistics().erases==(mode==2?2u:1u) &&
+              f.host.results().at(GlobalRequestId{2}).state==LogicalResult::Success,"atomic backup preflight");
+    }
+}
+void refresh_failure() {
+    for(bool spare:{false,true})for(unsigned budget:{0u,1u}) {
+        auto h=maintenance();h.max_replay_passes=budget;
+        Fixture f(h,fault_config(false));
+        unsigned n=0;
+        f.device.set_program_outcome([&](const auto& op) {
+            if(op.physical.page==3 && ++n==2)return spare?ProgramOutcome::FailedUnusable:ProgramOutcome::FailedReusable;
+            return ProgramOutcome::Success;
+        });
+        f.run({wr(1,0,32768),rd(2,8192,64,{GlobalRequestId{1}})},budget!=0);
+        auto& s=f.host.statistics();
+        check(s.refresh_restarts==budget && s.refresh_commands==4+budget*8 && s.refresh_failed==1-budget &&
+              s.refresh_completed==budget && !s.logical_failed && s.recovery_tasks==1 &&
+              f.host.results().at(GlobalRequestId{1}).state==LogicalResult::Success,"full refresh recovery");
+    }
+}
+void refresh_stale() {
+    auto h=maintenance("deferred");
+    Fixture f(h,fault_config(false));
+    auto newer=wr(3,0,32768,2);newer.not_before=Tick{100000000};
+    f.run({wr(1,0,32768),rd(2,8192,64,{GlobalRequestId{1}}),newer,rd(4,12288,64,{GlobalRequestId{3}},2)});
+    check(f.host.statistics().refresh_cancelled==1 && !f.host.statistics().refresh_commands &&
+          f.device.statistics().erases==2,"new content wins");
+}
+void refresh_die() {
+    for(unsigned policy=0;policy<4;++policy) {
+        auto h=maintenance(policy==0?"immediate":policy==1?"idle_die":"deferred");
+        if(policy==3)h.refresh.max_defer=Tick{10};
+        Geometry g{1,2,2,8,4,1};
+        StaticDeviceDescription d{g,{256,8,false,true},{256,Tick{10000000},g.block_group_dlus()}};
+        StatisticsCollector stats;
+        EventQueue events;DeviceDriver dev(d,fault_config(false),events);
+        RoundRobinInterleaver inter(GlobalByteAddress{},1,g.channel_bytes());
+        HostDriver host(dev,events,inter,h);
+        host.set_statistics_sink(stats);dev.set_statistics_sink(stats);
+        std::map<std::uint64_t,Tick> times;
+        host.set_completion_handler([&](const GlobalCompletion& x){times[x.result.id.value]=x.at;});
+        auto r=rd(5,8192,64,{GlobalRequestId{2}});r.not_before=Tick{100000000};
+        host.load({wr(1,0,4*32768),rd(2,8*4096,64,{GlobalRequestId{1}}),
+                   rd(3,4096,64,{GlobalRequestId{2}}),rd(4,8192,64,{GlobalRequestId{2}}),r});
+        host.start();events.run();
+        const auto& s=host.statistics();
+        check(host.workload_success()&&host.activity().drained()&&dev.activity().drained()&&
+              s.refresh_completed==1 && times.size()==5,"maintenance drained");
+        std::cout<<"policy="<<policy<<" same_die="<<times.at(3).value<<" other_die="<<times.at(4).value
+                 <<" last_refresh="<<s.last_refresh.value<<" future="<<times.at(5).value
+                 <<" queue="<<s.refresh_wait_ps<<" lock="<<s.refresh_exclusive_ps<<"\n";
+        if(policy==0)check(s.refresh_read_overlaps && s.refresh_read_overlap_ps,"read queue exposure");
+        check(times.at(4)<s.last_refresh,"other die progresses");
+        check((times.at(3)<s.last_refresh)==(policy!=0),"same die ordering");
+        check((times.at(5)<s.last_refresh)==(policy==2),"defer cap");
+    }
+}
+void ecc_incremental() {
+    HostConfiguration hc;hc.max_resident_fragments=65;hc.read_retry_delay=Tick{123456};
+    Fixture f(hc,fault_config(true));
+    unsigned completed=0;
+    f.host.set_completion_handler([&](const GlobalCompletion&){++completed;});
+    f.host.start_incremental({wr(1,0),rd(2,0,64,{GlobalRequestId{1}})});
+    f.events.run();
+    check(completed==2 && f.host.statistics().read_retry_commands==2 && f.host.statistics().logical_failed==0 &&
+          !f.host.storage().work && !f.host.storage().attempts && f.device.activity().drained(),"one completion per Global");
+}
 void normal(){Fixture f;f.run({wr(1,0),rd(2,0,4096,{GlobalRequestId{1}})});
     check(f.device.statistics().programs==1&&f.host.statistics().responses==128,"one DLU / 128 commands");}
 void sixteen_channels(){
@@ -371,7 +639,14 @@ void late_read_second_pass(){
 int main(int argc,char**argv){
     std::map<std::string,void(*)()> tests{
         {"delayed_old_attempts",delayed_old_attempts},{"ingress_old_attempts",ingress_old_attempts},{"burst_recovery",burst_recovery},{"multi_channel_recovery",multi_channel_recovery},{"prior_success_retained",prior_success_retained},{"abort_new_content",abort_new_content},{"teardown_host",teardown_host},{"runner_device_activity",runner_device_activity},{"round_limit",round_limit},
-        {"late_read_second_pass",late_read_second_pass},{"cancelled_future_release",cancelled_future_release},{"normal",normal},{"sixteen_channels",sixteen_channels},{"burst_compare",burst_compare},{"burst_cross_global",burst_cross_global},
+        {"refresh_parallel",refresh_parallel},
+        {"refresh_full",refresh_full},
+        {"refresh_merge",refresh_merge},
+        {"refresh_source",refresh_source},
+        {"refresh_failure",refresh_failure},
+        {"refresh_stale",refresh_stale},
+        {"refresh_die",refresh_die},
+        {"late_read_second_pass",late_read_second_pass},{"cancelled_future_release",cancelled_future_release},{"ecc_protection_saturated",ecc_protection_saturated},{"ecc_protection",ecc_protection},{"ecc_protection_ordered",ecc_protection_ordered},{"ecc_retry",ecc_retry},{"ecc_warning",ecc_warning},{"ecc_exhaustion",ecc_exhaustion},{"ecc_incremental",ecc_incremental},{"normal",normal},{"sixteen_channels",sixteen_channels},{"burst_compare",burst_compare},{"burst_cross_global",burst_cross_global},
         {"input_validation",input_validation},{"content_validation",content_validation},{"burst_validation",burst_validation},
         {"splitter",splitter},{"parser",parser},{"hints",hints},{"ordered_reads",ordered_reads},{"open_limit",open_limit},
         {"fill_open",fill_open},{"recovery_once",recovery_once},{"follower_before_root",follower_before_root},

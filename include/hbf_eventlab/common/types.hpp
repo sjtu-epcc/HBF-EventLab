@@ -109,6 +109,9 @@ enum class WriteStatus : std::uint8_t {
 };
 enum class ReadStatus : std::uint8_t {
     Success = 0, InvalidAddress = 1, TemporarilyRestricted = 2, InvalidUserField = 3,
-    UnwrittenPage = 7, PendingWriteMissing = 0xA
+    RefreshRequired = 4, CorrectedWarning = 5, RetryRequired = 6, UnwrittenPage = 7, PendingWriteMissing = 0xA
 };
+inline bool valid_read_data(ReadStatus status) {
+    return status==ReadStatus::Success || status==ReadStatus::CorrectedWarning;
+}
 } // namespace hbf_eventlab

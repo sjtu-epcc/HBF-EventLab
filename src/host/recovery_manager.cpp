@@ -7,11 +7,23 @@ RecoveryTask& RecoveryManager::notice(ContentKey key,std::uint64_t pass,std::opt
         it=tasks_.insert_or_assign(key,std::move(task)).first;
     }
     auto& t=it->second;
+    if(t.refresh && !t.failed_pass) {
+        t.id=RecoveryId{checked_add(next_,1)};next_=t.id.value;
+    }
     if(root)t.through=t.through?std::max(*t.through,*root):root;
     if(!t.failed_pass || *t.failed_pass!=pass) {
         t.failed_pass=pass;t.phase=RecoveryPhase::Draining;t.drain=ids; // fixed finite snapshot, every pass
     }
     return t;
+}
+RecoveryTask& RecoveryManager::start_refresh(ContentKey key,PageId last,std::uint64_t pass) {
+    if(active(key))throw std::logic_error("overlapping block rewrite");
+    RecoveryTask task;
+    task.content=key;task.through=last;task.refresh=true;
+    task.phase=RecoveryPhase::Replaying;task.pass=pass;
+    // The initial maintenance pass is not a Program Failure retry.
+    task.pass_accepted=true;
+    return tasks_.insert_or_assign(key,std::move(task)).first->second;
 }
 void RecoveryManager::settled(LogicalBlockKey b,CommandId id) {
     for(auto& item:tasks_)if(item.first.block==b)item.second.drain.erase(id);

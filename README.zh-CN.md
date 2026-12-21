@@ -125,7 +125,7 @@ Windows 使用 `.\build\Release\hbf_eventlab_cli.exe`，将相同参数写在一
 
 ## 适用范围
 
-HBF-EventLab 是可配置的功能与时序模型，使用符号化 `DataToken` 表示内容。NAND 服务时间与缓冲深度是模型参数，Core Die Channel 当前采用理想带宽和时延。结果反映所选配置，尚未针对真实 HBF 产品校准。
+HBF-EventLab 是可配置的功能与时序模型，使用符号化 `DataToken` 表示内容。NAND 服务时间与缓冲深度是模型参数，Core Die Channel 读通路默认理想，可选固定延迟或共享带宽。结果反映所选配置，尚未针对真实 HBF 产品校准。
 
 当前后端不包含读 burst、完整 AXI/CSR/ADMIN、ECC 和温度模型。已支持响应与输入限制见[范围和限制](docs/scope_and_limitations.md)。实验应分别报告模拟时间与模拟器程序的墙钟运行时间。
 

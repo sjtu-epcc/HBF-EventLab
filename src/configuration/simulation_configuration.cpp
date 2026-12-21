@@ -65,12 +65,149 @@ std::string format(CacheAllocation value) {
     if(value==CacheAllocation::LateAllocation) return "late_allocation";
     return value==CacheAllocation::EarlyEviction?"early_eviction":"early_reservation";
 }
+void parse(const std::string& s,AllocationTiming& value) {
+    if(s=="preset") {value=AllocationTiming::Preset;return;}
+    if(s=="sense_start") {value=AllocationTiming::SenseStart;return;}
+    if(s=="data_ready") {value=AllocationTiming::DataReady;return;}
+    throw std::invalid_argument("expected preset, sense_start, data_ready");
+}
+std::string format(AllocationTiming value) {
+    switch(value) {
+    case AllocationTiming::Preset: return "preset";
+    case AllocationTiming::SenseStart: return "sense_start";
+    case AllocationTiming::DataReady: return "data_ready";
+    }
+    throw std::invalid_argument("invalid AllocationTiming");
+}
+void parse(const std::string& s,HitClosure& value) {
+    if(s=="preset") {value=HitClosure::Preset;return;}
+    if(s=="allocation") {value=HitClosure::Allocation;return;}
+    if(s=="sense_complete") {value=HitClosure::SenseComplete;return;}
+    if(s=="transfer_start") {value=HitClosure::TransferStart;return;}
+    if(s=="data_ready") {value=HitClosure::DataReady;return;}
+    if(s=="fill_start") {value=HitClosure::FillStart;return;}
+    throw std::invalid_argument("expected preset, allocation, sense_complete, transfer_start, data_ready, fill_start");
+}
+std::string format(HitClosure value) {
+    switch(value) {
+    case HitClosure::Preset: return "preset";
+    case HitClosure::Allocation: return "allocation";
+    case HitClosure::SenseComplete: return "sense_complete";
+    case HitClosure::TransferStart: return "transfer_start";
+    case HitClosure::DataReady: return "data_ready";
+    case HitClosure::FillStart: return "fill_start";
+    }
+    throw std::invalid_argument("invalid HitClosure");
+}
+void parse(const std::string& s,EccBufferMode& v) {
+    if(s=="coupled") v=EccBufferMode::Coupled;
+    else if(s=="dedicated") v=EccBufferMode::Dedicated;
+    else if(s=="unlimited") v=EccBufferMode::Unlimited;
+    else throw std::invalid_argument("expected coupled, dedicated, unlimited");
+}
+std::string format(EccBufferMode v) {
+    return v==EccBufferMode::Coupled?"coupled":v==EccBufferMode::Dedicated?"dedicated":"unlimited";
+}
+void parse(const std::string& s,EccBufferRelease& v) {
+    if(s=="fill_complete") v=EccBufferRelease::FillComplete;
+    else if(s=="fill_start") v=EccBufferRelease::FillStart;
+    else throw std::invalid_argument("expected fill_complete or fill_start");
+}
+std::string format(EccBufferRelease v) {
+    return v==EccBufferRelease::FillStart?"fill_start":"fill_complete";
+}
+void parse(const std::string& s,EccMode& v) {
+    if(s=="ideal") v=EccMode::Ideal;
+    else if(s=="fixed_delay") v=EccMode::FixedDelay;
+    else if(s=="engine_pool") v=EccMode::EnginePool;
+    else throw std::invalid_argument("expected ideal, fixed_delay, engine_pool");
+}
+std::string format(EccMode v) {
+    return v==EccMode::Ideal?"ideal":v==EccMode::FixedDelay?"fixed_delay":"engine_pool";
+}
+void parse(const std::string& s,EccScope& v) {
+    if(s=="core_channel") v=EccScope::CoreChannel;
+    else if(s=="tsv_group") v=EccScope::TsvGroup;
+    else if(s=="host_channel") v=EccScope::HostChannel;
+    else throw std::invalid_argument("expected core_channel, tsv_group, host_channel");
+}
+std::string format(EccScope v) {
+    return v==EccScope::CoreChannel?"core_channel":v==EccScope::TsvGroup?"tsv_group":"host_channel";
+}
+void parse(const std::string& s,TsvMode& v) {
+    if(s=="embedded") v=TsvMode::Embedded;
+    else if(s=="grouped") v=TsvMode::Grouped;
+    else throw std::invalid_argument("expected embedded, grouped");
+}
+std::string format(TsvMode v) {return v==TsvMode::Embedded?"embedded":"grouped";}
+void parse(const std::string& s,TsvScope& v) {
+    if(s=="data_only") v=TsvScope::DataOnly;
+    else if(s=="command_and_data") v=TsvScope::CommandAndData;
+    else throw std::invalid_argument("expected data_only, command_and_data");
+}
+std::string format(TsvScope v) {return v==TsvScope::DataOnly?"data_only":"command_and_data";}
+void parse(const std::string& s,CoreOrganization& value) {
+    if(s=="separate") {value=CoreOrganization::Separate;return;}
+    if(s=="shared") {value=CoreOrganization::Shared;return;}
+    throw std::invalid_argument("expected separate, shared");
+}
+std::string format(CoreOrganization value) {
+    switch(value) {
+    case CoreOrganization::Separate: return "separate";
+    case CoreOrganization::Shared: return "shared";
+    }
+    throw std::invalid_argument("invalid CoreOrganization");
+}
+void parse(const std::string& s,CoreArbitration& value) {
+    if(s=="command_first") {value=CoreArbitration::CommandFirst;return;}
+    if(s=="data_first") {value=CoreArbitration::DataFirst;return;}
+    if(s=="round_robin") {value=CoreArbitration::RoundRobin;return;}
+    throw std::invalid_argument("expected command_first, data_first, round_robin");
+}
+std::string format(CoreArbitration value) {
+    switch(value) {
+    case CoreArbitration::CommandFirst: return "command_first";
+    case CoreArbitration::DataFirst: return "data_first";
+    case CoreArbitration::RoundRobin: return "round_robin";
+    }
+    throw std::invalid_argument("invalid CoreArbitration");
+}
+void parse(const std::string& s,CoreLinkMode& value) {
+    if(s=="auto") {value=CoreLinkMode::Auto;return;}
+    if(s=="ideal") {value=CoreLinkMode::Ideal;return;}
+    if(s=="fixed_delay") {value=CoreLinkMode::FixedDelay;return;}
+    if(s=="shared_link") {value=CoreLinkMode::SharedLink;return;}
+    throw std::invalid_argument("expected auto, ideal, fixed_delay, shared_link");
+}
+std::string format(CoreLinkMode value) {
+    switch(value) {
+    case CoreLinkMode::Auto: return "auto";
+    case CoreLinkMode::Ideal: return "ideal";
+    case CoreLinkMode::FixedDelay: return "fixed_delay";
+    case CoreLinkMode::SharedLink: return "shared_link";
+    }
+    throw std::invalid_argument("invalid CoreLinkMode");
+}
+void parse(const std::string& s,TransferScheduler& value) {
+    if(s=="fcfs") {value=TransferScheduler::Fcfs;return;}
+    if(s=="round_robin") {value=TransferScheduler::RoundRobin;return;}
+    throw std::invalid_argument("expected fcfs, round_robin");
+}
+std::string format(TransferScheduler value) {
+    switch(value) {
+    case TransferScheduler::Fcfs: return "fcfs";
+    case TransferScheduler::RoundRobin: return "round_robin";
+    }
+    throw std::invalid_argument("invalid TransferScheduler");
+}
 void parse(const std::string& s,BankRelease& value) {
     if(s=="fill_complete") value=BankRelease::FillComplete;
     else if(s=="raw_buffer_handoff") value=BankRelease::RawBufferHandoff;
-    else throw std::invalid_argument("expected fill_complete or raw_buffer_handoff");
+    else if(s=="ecc_buffer_handoff") value=BankRelease::EccBufferHandoff;
+    else throw std::invalid_argument("expected fill_complete, raw_buffer_handoff, ecc_buffer_handoff");
 }
 std::string format(BankRelease value) {
+    if(value==BankRelease::EccBufferHandoff) return "ecc_buffer_handoff";
     return value==BankRelease::FillComplete?"fill_complete":"raw_buffer_handoff";
 }
 void parse(const std::string& s,SenseOrder& value) {
@@ -135,6 +272,8 @@ Fields fields(SimulationConfiguration& c) {
         else {const auto n=integer(s);if(!n)throw std::invalid_argument("use auto or a positive DLU count");d.selected.zone_size_dlus=n;}
     },[&d]{return d.selected.zone_size_dlus?format(d.selected.zone_size_dlus):"auto";}});
     add("device.topology.core_channels_per_ucie",d.topology.core_channels_per_ucie);
+    add("device.topology.tsv_groups_per_ucie",d.topology.tsv_groups_per_ucie);
+    add("device.topology.core_channel_to_tsv_group",d.topology.core_channel_to_tsv_group);
     add("device.topology.die_to_core_channel",d.topology.die_to_core_channel);
     add("device.capacity_policy.max_hole_permille",d.capacity_policy.max_hole_permille);
     add("address.global_base",c.address.global_base);add("address.interleave_bytes",c.address.interleave_bytes);
@@ -143,8 +282,17 @@ Fields fields(SimulationConfiguration& c) {
     add("host.retained_fragments",h.retained_fragments);add("host.max_logical_fragments",h.max_logical_fragments);
     add("host.max_resident_fragments",h.max_resident_fragments);
     add("host.recovery.max_replay_passes",h.max_replay_passes);
+    add("host.refresh.mode",h.refresh.mode);
+    add("host.refresh.policy",h.refresh.policy);
+    add("host.refresh.max_active_tasks",h.refresh.max_active_tasks);
+    add("host.refresh.max_defer_ps",h.refresh.max_defer);
+    add("execution.ecc_fault.refresh_effect",e.ecc_fault.refresh_effect);
     add("host.retry.max_pending_retries",h.max_pending_retries);add("host.retry.max_timeout_retries",h.max_timeout_retries);
     add("host.retry.pending_delay_ps",h.pending_retry_delay);
+    add("execution.media_variation.sense_model",e.media_variation.sense_model);
+    add("execution.media_variation.sense_scope",e.media_variation.sense_scope);
+    add("execution.media_variation.sense_half_range_ps",e.media_variation.sense_half_range);
+    add("execution.media_variation.seed",e.media_variation.seed);
     add("execution.media_timing.sense_ps",e.media_timing.sense);add("execution.media_timing.program_ps",e.media_timing.program);
     add("execution.media_timing.erase_ps",e.media_timing.erase);add("execution.media_timing.cache_access_ps",e.media_timing.cache_access);
     add("execution.ucie.request_control_bytes",e.ucie.overhead.request_control_bytes);
@@ -155,9 +303,75 @@ Fields fields(SimulationConfiguration& c) {
     add("execution.read_pipeline.bank_release",e.bank_release);
     add("execution.read_pipeline.transfer_ps",e.read_transfer);
     add("execution.bank_cache.allocation",e.cache_allocation);
+    add("execution.bank_cache.allocation_timing",e.allocation_timing);
+    add("execution.bank_cache.victim_hit_closure",e.victim_hit_closure);
+    add("host.retry.max_read_retries",h.max_read_retries);
+    add("host.retry.read_retry_delay_ps",h.read_retry_delay);
+    add("execution.read_retry.mode",e.read_retry.mode);
+    add("execution.read_retry.page_protection",e.read_retry.page_protection);
+    add("execution.read_retry.protection_timeout_ps",e.read_retry.protection_timeout);
+    add("execution.read_retry.max_device_retries",e.read_retry.max_device_retries);
+    add("execution.read_retry.retry_setup_ps",e.read_retry.retry_setup);
+    add("execution.ecc_fault.mode",e.ecc_fault.mode);
+    add("execution.ecc_fault.script",e.ecc_fault.script);
+    add("execution.ecc_fault.seed",e.ecc_fault.seed);
+    add("execution.ecc_fault.cecc_ppm",e.ecc_fault.cecc_ppm);
+    add("execution.ecc_fault.retry_ppm",e.ecc_fault.retry_ppm);
+    add("execution.ecc_fault.uecc_ppm",e.ecc_fault.uecc_ppm);
+    add("execution.ecc_buffer.mode",e.ecc_buffer.mode);
+    add("execution.ecc_buffer.scope",e.ecc_buffer.scope);
+    add("execution.ecc_buffer.pages_per_pool",e.ecc_buffer.pages_per_pool);
+    add("execution.ecc_buffer.release",e.ecc_buffer.release);
+    add("execution.ecc.mode",e.ecc.mode);
+    add("execution.ecc.scope",e.ecc.scope);
+    add("execution.ecc.engines",e.ecc.engines);
+    add("execution.ecc.latency_ps",e.ecc.latency);
+    add("execution.ecc.initiation_interval_ps",e.ecc.initiation_interval);
+    add("execution.ecc.scheduler",e.ecc.scheduler);
+    add("execution.tsv.mode",e.tsv.mode);
+    add("execution.tsv.scope",e.tsv.scope);
+    add("execution.tsv.scheduler",e.tsv.scheduler);
+    add("execution.core_link.organization",e.core_link.organization);
+    add("execution.core_link.arbitration",e.core_link.arbitration);
+    add("execution.core_command_link.mode",e.core_command_link.mode);
+    add("execution.core_command_link.sense_latency_ps",e.core_command_link.sense_latency);
+    add("execution.core_command_link.program_latency_ps",e.core_command_link.program_latency);
+    add("execution.core_command_link.erase_latency_ps",e.core_command_link.erase_latency);
+    add("execution.core_command_link.sense_occupancy_ps",e.core_command_link.sense_occupancy);
+    add("execution.core_command_link.program_occupancy_ps",e.core_command_link.program_occupancy);
+    add("execution.core_command_link.erase_occupancy_ps",e.core_command_link.erase_occupancy);
+    add("execution.core_command_link.pipeline_latency_ps",e.core_command_link.pipeline_latency);
+    add("execution.program_data_link.mode",e.program_data_link.mode);
+    add("execution.program_data_link.transfer_ps",e.program_data_link.transfer);
+    add("execution.core_data_link.mode",e.core_data_link.mode);
+    add("execution.core_data_link.bandwidth_bytes_per_second",e.core_data_link.bandwidth_bytes_per_second);
+    add("execution.core_data_link.scheduler",e.core_data_link.scheduler);
+    add("execution.core_data_link.pipeline_latency_ps",e.core_data_link.pipeline_latency);
+    add("execution.cache_fill.latency_ps",e.cache_fill_latency);
+    add("execution.sram.mode",e.sram.mode);
+    add("execution.sram.scope",e.sram.scope);
+    add("execution.sram.scheduler",e.sram.scheduler);
+    add("execution.sram.miss_return",e.sram.miss_return);
+    add("execution.sram.read_ports",e.sram.read_ports);
+    add("execution.sram.write_ports",e.sram.write_ports);
+    add("execution.sram.shared_ports",e.sram.shared_ports);
+    add("execution.sram.read_bandwidth_bytes_per_second",e.sram.read_bandwidth_bytes_per_second);
+    add("execution.sram.write_bandwidth_bytes_per_second",e.sram.write_bandwidth_bytes_per_second);
+    add("execution.sram.shared_bandwidth_bytes_per_second",e.sram.shared_bandwidth_bytes_per_second);
+    add("execution.sram.fill_quantum_bytes",e.sram.fill_quantum_bytes);
+    add("execution.sram.max_consecutive",e.sram.max_consecutive);
     add("execution.bank_cache.pages_per_bank",e.bank_cache_pages_per_bank);
     add("execution.buffers.ingress_entries",e.buffers.ingress.entries);add("execution.buffers.ingress_payload_bytes",e.buffers.ingress.payload_bytes);
     add("execution.buffers.egress_entries",e.buffers.egress.entries);add("execution.buffers.egress_payload_bytes",e.buffers.egress.payload_bytes);
+    add("execution.clock.mode",e.clock.mode);
+    add("execution.clock.period_ps",e.clock.period);
+    add("execution.clock.phase_ps",e.clock.phase);
+    add("execution.clock.phase_seed",e.clock.phase_seed);
+    add("execution.clock.align_acceptance",e.clock.align_acceptance);
+    add("execution.clock.align_timer",e.clock.align_timer);
+    add("execution.clock.align_nand_issue",e.clock.align_nand_issue);
+    add("execution.clock.same_edge",e.clock.same_edge);
+    add("execution.clock.timer_resolution_ps",e.clock.timer_resolution);
     add("execution.read_dispatch.policy",e.read_dispatch.policy);add("execution.read_dispatch.wait_ps",e.read_dispatch.wait);
     add("execution.read_dispatch.threshold",e.read_dispatch.threshold);
     add("execution.nand_scheduler.sense_order",e.sense_order);
@@ -215,6 +429,8 @@ ResolvedSimulationConfiguration resolve_configuration(SimulationConfiguration c)
     g.validate();
     if(!d.selected.zone_size_dlus)d.selected.zone_size_dlus=g.block_group_dlus();
     d.topology.die_to_core_channel=d.topology.resolved_routes(g);
+    d.topology.core_channel_to_tsv_group=d.topology.resolved_groups(g);
+    if(!d.topology.tsv_groups_per_ucie) d.topology.tsv_groups_per_ucie=d.topology.core_channels_per_ucie;
     StaticDeviceDescription description(g,d.capabilities,d.selected,d.topology,d.capacity_policy);
     c.execution.validate(description);c.host.validate();
     if(!c.output.statistics_buffer_bytes)throw std::invalid_argument("output.statistics_buffer_bytes: must be positive");
@@ -247,7 +463,18 @@ void write_effective_configuration(std::ostream& out,const ResolvedSimulationCon
        <<"# Derived max_ucie_modules = "<<speed.max_modules<<"; max_stack_height = "<<speed.max_stack_height<<"\n"
        <<"# Derived channel_bytes = "<<g.channel_bytes()<<"; total_logical_bytes = "<<checked_mul(g.channel_bytes(),g.host_channels)<<"\n"
        <<"# Derived assembly_payload_bytes_per_channel = "<<checked_mul(c.device.capabilities.max_pending_write_dlus,dlu_bytes)<<"\n"
-       <<"# Fixed bank_operation_slots = 1; Core Channel = ideal\n";
+       <<"# Fixed bank_operation_slots = 1; Core data link = "<<format(c.execution.link_mode())<<"\n"
+       <<"# Resolved allocation_timing = "<<format(c.execution.timing())
+       <<"; victim_hit_closure = "<<format(c.execution.closure())<<"; data_visibility = full_page\n";
+    if(c.execution.link_mode()==CoreLinkMode::SharedLink) {
+        const auto& t=c.device.topology;
+        const auto n=c.execution.grouped()?t.tsv_groups_per_ucie:t.core_channels_per_ucie;
+        const auto rate=c.execution.core_data_link.bandwidth_bytes_per_second;
+        out<<"# Configured peak read B/s per Host Channel = ";
+        if(rate<=std::numeric_limits<std::uint64_t>::max()/n) out<<rate*n;
+        else out<<n<<" x "<<rate;
+        out<<" ("<<n<<" "<<(c.execution.grouped()?"TSV groups":"core channels")<<")\n";
+    }
     std::string section;
     for(const auto& f:fields(c)) {
         const auto dot=f.first.rfind('.');const auto next=f.first.substr(0,dot);
@@ -269,14 +496,36 @@ void write_configuration_summary(std::ostream& out,const ResolvedSimulationConfi
        <<" assembly_timeout="<<d.selected.assembly_timeout.value<<" read_window="<<e.read_dispatch.wait.value
        <<" read_threshold="<<e.read_dispatch.threshold<<" host_policy="<<c.host.send_policy
        <<" nand_policy="<<e.nand_scheduler<<" ucie_policy="<<e.ucie_scheduler
+       <<" base_clock="<<e.clock.mode<<" effective_read_wait_ps="<<e.clock.timer_wait(e.read_dispatch.wait).value
        <<" sense_order="<<format(e.sense_order)
        <<" cache_pages_per_bank="<<e.bank_cache_pages_per_bank<<" cache_allocation="<<format(e.cache_allocation)
        <<" raw_pages_per_bank="<<e.raw_pages_per_bank<<" bank_release="<<format(e.bank_release)
+       <<" refresh="<<c.host.refresh.mode<<" refresh_policy="<<c.host.refresh.policy
+       <<" refresh_effect="<<e.ecc_fault.refresh_effect<<" ecc_fault="<<e.ecc_fault.mode<<" read_retry="<<e.read_retry.mode
+       <<" page_protection="<<e.read_retry.page_protection<<" protection_timeout_ps="<<e.read_retry.protection_timeout.value
+       <<" device_retry_limit="<<e.read_retry.max_device_retries<<" host_read_limit="<<c.host.max_read_retries
+       <<" sram="<<e.sram.mode<<" sram_scope="<<e.sram.scope<<" miss_return="<<e.sram.miss_return
+       <<" ecc_buffer="<<format(e.ecc_buffer.mode)<<" ecc_buffer_scope="<<format(e.ecc_buffer.scope)
+       <<" ecc_buffer_pages="<<e.ecc_buffer.pages_per_pool<<" ecc_buffer_release="<<format(e.ecc_buffer.release)
+       <<" ecc="<<format(e.ecc.mode)<<" ecc_scope="<<format(e.ecc.scope)<<" ecc_engines="<<e.ecc.engines
+       <<" ecc_latency_ps="<<e.ecc.latency.value<<" ecc_ii_ps="<<e.ecc.initiation_interval.value
+       <<" ecc_scheduler="<<format(e.ecc.scheduler)
+       <<" tsv="<<format(e.tsv.mode)<<" tsv_scope="<<format(e.tsv.scope)<<" tsv_scheduler="<<format(e.tsv.scheduler)
+       <<" core_link="<<format(e.core_link.organization)<<" core_arbitration="<<format(e.core_link.arbitration)
+       <<" core_command_link="<<format(e.core_command_link.mode)
+       <<" program_data_link="<<format(e.program_data_link.mode)<<" program_transfer_ps="<<e.program_data_link.transfer.value
+       <<" core_data_link="<<format(e.link_mode())<<" core_Bps="<<e.core_data_link.bandwidth_bytes_per_second
+       <<" core_pipeline_ps="<<e.core_data_link.pipeline_latency.value
+       <<" core_arbiter="<<format(e.core_data_link.scheduler)<<" fill_ps="<<e.cache_fill_latency.value
+       <<" allocation_timing="<<format(e.timing())<<" victim_hit_closure="<<format(e.closure())
        <<" read_transfer_ps="<<e.read_transfer.value<<"\n"
        <<"CONFIG retention_fragments="<<c.host.retained_fragments<<" replay_pass_limit="<<c.host.max_replay_passes
        <<" pending_retries="<<c.host.max_pending_retries<<" timeout_retries="<<c.host.max_timeout_retries
        <<" retry_delay="<<c.host.pending_retry_delay.value<<" max_tick="<<format(c.run.max_tick)
        <<" event_limits="<<c.run.events.total_events<<"/"<<c.run.events.events_per_tick<<"/"<<c.run.events.rounds_per_tick<<"\n";
+    if(e.media_variation.sense_model!="fixed")
+        out<<"CONFIG sense_model="<<e.media_variation.sense_model<<" sense_scope="<<e.media_variation.sense_scope
+           <<" sense_half_range_ps="<<e.media_variation.sense_half_range.value<<" sense_seed="<<e.media_variation.seed<<"\n";
 }
 std::vector<std::string> diagnose_workload(const ResolvedSimulationConfiguration& c,const std::vector<GlobalRequest>& workload) {
     const auto& v=c.values();

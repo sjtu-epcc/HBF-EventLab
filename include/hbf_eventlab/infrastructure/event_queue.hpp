@@ -9,7 +9,7 @@
 
 namespace hbf_eventlab {
 // Deadline is exclusively assembly settlement. Window timers are normal events.
-enum class EventPhase : std::uint8_t { Completion, Arrival, Deadline };
+enum class EventPhase : std::uint8_t { Completion, Arrival, Sample, Release, Deadline };
 struct EventLimits {
     std::uint64_t total_events = 0; // 0: unlimited
     std::uint64_t events_per_tick = 100000;

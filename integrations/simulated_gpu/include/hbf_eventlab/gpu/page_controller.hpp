@@ -17,6 +17,8 @@ struct GpuControllerConfiguration {
     std::size_t issue_width=2,issue_limit=128,mshrs=16,write_buffers=8;
     bool merge_reads=true;
     bool sector_requests=false; // explicit opt-in for live 32B/masked requests
+    std::uint64_t issue_hz=0; // 0 preserves the legacy integer-ps period
+    Tick issue_edge(Tick earliest) const;
 };
 struct GpuControllerStatistics {
     std::uint64_t issued=0,completed=0,failed=0,mshr_hits=0,page_reads=0,page_writes=0;

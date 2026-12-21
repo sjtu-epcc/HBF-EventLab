@@ -231,6 +231,15 @@ std::optional<PhysicalNandAddress> WritePath::program_target(ProgramCandidate c)
     return bindings_.at(c.dlu).address->physical();
 }
 std::optional<ProgramOperation> WritePath::issue_program(ProgramCandidate candidate) {
+    auto op=reserve_program(candidate);
+    if(op) start_program(op->id);
+    return op;
+}
+void WritePath::start_program(OperationId id) {
+    const auto& op=programs_.at(id);
+    assembly_.start_program(op.dlu,op.context);
+}
+std::optional<ProgramOperation> WritePath::reserve_program(ProgramCandidate candidate) {
     if (probe_program(candidate).state!=ProbeState::Ready) return {};
     const auto k=candidate.dlu;
     const auto* ctx=assembly_.find(k);
@@ -242,7 +251,7 @@ std::optional<ProgramOperation> WritePath::issue_program(ProgramCandidate candid
     ProgramOperation op{id, binding.logical, k, ctx->generation, physical};
     programs_.emplace(id, op);
     assembly_.queue_program(k, ctx->generation);
-    assembly_.start_program(k, ctx->generation);
+    // Block order is committed now. Programming starts after command and payload arrival.
     b.order.start_program(physical.page);
     return op;
 }

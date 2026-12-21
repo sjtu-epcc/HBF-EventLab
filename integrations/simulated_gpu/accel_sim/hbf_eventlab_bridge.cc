@@ -240,6 +240,21 @@ struct hbf_eventlab_bridge_t::implementation {
     if(diag_enabled){host->set_runtime_profile(diagnostic_profile);device->set_runtime_profile(diagnostic_profile);}
     GpuControllerConfiguration gc;
     gc.cycle=clock_ticks(1,gpu->get_config().get_core_freq());
+    if(const char* mode=std::getenv("HBF_EVENTLAB_GPU_ISSUE_CLOCK")) {
+      const std::string name(mode);
+      if(name=="rational") {
+        const auto hz=gpu->get_config().get_core_freq();
+        if(!(hz>=1000 && hz<=1.0e12))throw std::invalid_argument("invalid GPU frequency");
+        gc.issue_hz=static_cast<std::uint64_t>(std::llround(hz/1000.0))*1000;
+      } else if(name!="legacy") throw std::invalid_argument("expected legacy or rational GPU issue clock");
+    }
+    if(gc.issue_hz)std::fprintf(stderr,"EVENTLAB_GPU_ISSUE_CLOCK rational hz=%llu\n",
+        static_cast<unsigned long long>(gc.issue_hz));
+    const auto& grid=backend->configuration.values().execution.clock;
+    if(grid.enabled()) for(unsigned ch=0;ch<total_channels;++ch)
+        std::fprintf(stderr,"EVENTLAB_BASE_CLOCK ch=%u period_ps=%llu phase_ps=%llu epoch_ps=0\n",
+            ch,static_cast<unsigned long long>(grid.period.value),
+            static_cast<unsigned long long>(grid.domain(ch).phase.value));
     gc.issue_width=total_channels*2;gc.issue_limit=checked_add(limit,256);
     gc.mshrs=setting("HBF_EVENTLAB_GPU_MSHRS",32);
     if(!gc.mshrs||gc.mshrs>limit)
@@ -277,7 +292,11 @@ struct hbf_eventlab_bridge_t::implementation {
         if(action=="read-accepted")
           observations.out<<"accepted "<<e.at.value<<" "<<e.identity<<"\n";
         const bool pipeline_event=pipeline && (action=="sense-finish" || action=="data-ready" ||
-            action=="fill-wait" || action=="cache-fill" || action=="reserved-hit");
+            action=="ecc-buffer-blocked" || action=="ecc-buffer-reserved" || action=="ecc-buffer-arrived" ||
+            action=="ecc-buffer-released" || action=="raw-buffer-released" ||
+            action=="device-read-retry" || action=="ecc-ready" || action=="ecc-start" || action=="ecc-finish" ||
+            action=="transfer-ready" || action=="transfer-start" || action=="transfer-finish" ||
+            action=="fill-start" || action=="fill-wait" || action=="cache-fill" || action=="reserved-hit");
         if(e.target && (pipeline_event || action=="sense-candidate" ||
                         action=="sense-selected" || action=="prior-sense")) {
           const auto& p=*e.target;

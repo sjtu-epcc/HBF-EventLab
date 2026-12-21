@@ -57,7 +57,7 @@ OCP HBF v0.7.0 §5.1.2.1—§5.1.2.3 给出以下档位。采用该节明确给�
 | 2 | 16 | 94 | 16 | 16 |
 | 3 | 32 | 188 | 16 | 16 |
 
-上限不强迫实际数量取最大值。选择 Grade 2、实际使用 2 个 channel 和 1 层是可接受的功能配置；Grade 1 配置 16 个 channel 会被拒绝。带宽和档位上限没有独立写入入口，避免相互矛盾的配置。各 channel 的带宽不因其他 channel 存在而被平均分摊；Core Channel 仍采用理想模型。
+上限不强迫实际数量取最大值。选择 Grade 2、实际使用 2 个 channel 和 1 层是可接受的功能配置；Grade 1 配置 16 个 channel 会被拒绝。带宽和档位上限没有独立写入入口，避免相互矛盾的配置。各 channel 的带宽不因其他 channel 存在而被平均分摊；内部读带宽由 execution.core_data_link 单独设置。
 
 每 channel 可见容量由 `dies × banks × blocks × pages × 4096B` 派生，总容量再乘 channel 数。算术溢出会报错。调整 Bank 数可能同时改变总容量，实验中应另行控制资源预算和 workload 覆盖公平性。
 
@@ -81,7 +81,9 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 
 | 完整配置键 | 默认值 | 含义、来源与约束 |
 |---|---|---|
-| `device.topology.core_channels_per_ucie` | `1` | 每 UCIe channel 的 Core Channel 数，1 至 dies_per_channel。仅改变拓扑分组，当前不产生有限带宽争用。 |
+| `device.topology.core_channels_per_ucie` | `1` | 每 UCIe channel 的 Core Channel 数，1 至 dies_per_channel。shared_link 下同组 Die 的读数据共享带宽。 |
+| `device.topology.tsv_groups_per_ucie` | `0` | 0 自动取 Core Die Channel 数。显式组数为 1 到该通道数。 |
+| `device.topology.core_channel_to_tsv_group` | `[]` | 空列表按 Core Die Channel 编号对组数取模。显式映射每通道一项，组号从 0 开始且覆盖每组。 |
 | `device.topology.die_to_core_channel` | `[]` | 每个 die 对应的 Core Channel 索引；空列表按 die%Core 数派生。显式列表长度必须等于 die 数，索引不得越界；不要求每条 Core Channel 均被使用。 |
 | `device.capacity_policy.max_hole_permille` | `50` | 每 channel 补偿条目预算比例，0—1000‰。50 表示 5%；以 nominal blocks 为分母向下取整，不隐式保证至少一项。无规范数值依据；已传入运行中的协调器。 |
 
@@ -122,7 +124,11 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 
 | 完整配置键 | 默认值 | 约束与含义 |
 |---|---|---|
-| `execution.media_timing.sense_ps` | `100000` | NAND sense 服务时间，正数。 |
+| `execution.media_timing.sense_ps` | `100000` | NAND Sense 固定时长或均匀分布中心，正整数 ps。 |
+| `execution.media_variation.sense_model` | `fixed` | `fixed` 或 `uniform`。 |
+| `execution.media_variation.sense_scope` | `per_page` | `per_page` 固定物理页样本，`per_operation` 按物理页累计实际 Sense 次序。 |
+| `execution.media_variation.sense_half_range_ps` | `0` | 半宽 h。fixed 要求 0。uniform 在 [sense_ps − h, sense_ps + h] 内按整数 ps 等概率采样，含两端。下界必须大于零，上界及组合服务时长须可表示。 |
+| `execution.media_variation.seed` | `0` | 无符号 64 位种子。与 ECC、时钟初相位分别配置。见 [5D](design_decisions.md#adr-loop-sense-var)。 |
 | `execution.media_timing.program_ps` | `500000` | program 服务时间，正数。 |
 | `execution.media_timing.erase_ps` | `1000000` | erase 服务时间，正数。 |
 | `execution.media_timing.cache_access_ps` | `100` | Cache 读取服务时间，正数。 |
@@ -142,9 +148,25 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 | `execution.buffers.egress_entries` | `8` | 每 channel TX 条目数，正数。 |
 | `execution.buffers.egress_payload_bytes` | `512` | 每 channel TX payload 总预算，至少64B。无 payload 的响应仍占一个条目。 |
 | `execution.bank_cache.allocation` | `early_eviction` | 默认在 Sense 开始时选择槽并使旧页失效。`early_reservation` 只预留槽，Sense 完成时停止旧页命中，旧结果交接后才覆盖。`late_allocation` 在数据就绪时才选槽，要求 Raw Buffer 大于零。三者均优先无效槽，再按 LRU 选无引用且未预留的槽。 |
-| `execution.raw_buffer.pages_per_bank` | `0` | 每个物理 Bank 的独立中间页容量，单位为 4 KiB 页。0 表示由 Bank 保持到填充完成。正数时在 Sense 发射前预订，填充完成归还。 |
-| `execution.read_pipeline.bank_release` | `fill_complete` | 在填充完成时释放 Bank。`raw_buffer_handoff` 在 Sense 完成并移交 Raw Buffer 时释放，要求正容量。同 Bank 的 program/erase 仍等全部填充结束。 |
-| `execution.read_pipeline.transfer_ps` | `0` | 非负。Sense 完成到数据可填充的额外固定时延（ps）。独立于命中时延和等待槽位的时间，未模拟共享链路排队。 |
+| `execution.raw_buffer.pages_per_bank` | `0` | 每个物理 Bank 的独立中间页容量，单位为 4 KiB 页。0 表示由 Bank 直接持有。正数时在 Sense 发射前预订，默认在填充完成归还，独立 ECC 缓冲模式在整页到达时归还。 |
+| `execution.read_pipeline.bank_release` | `fill_complete` | 在填充完成时释放 Bank。`raw_buffer_handoff` 在 Sense 完成并移交 Raw Buffer 时释放，要求正容量。`ecc_buffer_handoff` 在整页到达独立 ECC 缓冲时释放，允许 Raw 容量为零。同 Bank 的 program/erase 仍等全部填充结束。 |
+| `execution.read_pipeline.transfer_ps` | `0` | 非负。Sense 完成到读传输结束的额外固定时延（ps）。独立于命中时延和等待槽位的时间，未模拟共享链路排队。 |
+| `execution.bank_cache.allocation_timing` | `preset` | 沿用 allocation 指定的时机，或覆盖为 `sense_start`、`data_ready`（后者要求正 Raw 容量）。 |
+| `execution.bank_cache.victim_hit_closure` | `preset` | 沿用 allocation 的关闭边界，或覆盖为 `allocation`、`sense_complete`、`transfer_start`、`data_ready`、`fill_start`。晚选槽只允许 allocation / fill_start。 |
+| `execution.tsv.mode` | `embedded` | grouped 启用物理分组，读数据必须为 shared_link。 |
+| `execution.tsv.scope` | `data_only` | command_and_data 也汇聚命令，要求命令为 shared_link。 |
+| `execution.tsv.scheduler` | `round_robin` | 在获选类别的来源通道间轮转，另可选 fcfs。 |
+| `execution.core_link.organization` | `separate` | `shared` 让内部命令与读数据共用同一条序列化线路，要求两侧 mode 均为 shared_link。 |
+| `execution.core_link.arbitration` | `round_robin` | 类间轮转，也可选 command_first 或 data_first。separate 下此项不参与调度。 |
+| `execution.core_command_link.mode` | `ideal` | 还可选 `fixed_delay`、`shared_link`。 |
+| `execution.core_command_link.{sense,program,erase}_latency_ps` | `0` | 三个独立固定延迟，仅 fixed_delay 可非零。 |
+| `execution.core_command_link.{sense,program,erase}_occupancy_ps` | `0` | 三个序列化占用时间，仅 shared_link 可非零，至少一项为正。零占用类型绕过忙线路。 |
+| `execution.core_command_link.pipeline_latency_ps` | `0` | 仅 shared_link 可非零。所有类型在序列化后增加此延迟，不占用命令线路。 |
+| `execution.core_data_link.mode` | `auto` | auto 按 transfer_ps 为零/正数解析为 `ideal` / `fixed_delay`。也可显式选择二者或 `shared_link`。ideal 和 shared_link 要求 transfer_ps=0。 |
+| `execution.core_data_link.bandwidth_bytes_per_second` | `0` | 每条内部读通路的有效 B/s。shared_link 必须为正，其余模式必须为零。 |
+| `execution.core_data_link.pipeline_latency_ps` | `0` | 最后一个字节发出后的额外延迟，非负，仅共享模式可非零。不占用序列化资源。 |
+| `execution.core_data_link.scheduler` | `fcfs` | 共享模式还可选 `round_robin`（按物理 Die、Bank 轮转）。 |
+| `execution.cache_fill.latency_ps` | `0` | 整页写入后的额外尾延迟，非负，不占 SRAM 端口。ideal 下等同原填充服务时间。 |
 | `execution.bank_cache.pages_per_bank` | `2` | 每个物理 Bank 的 4 KiB Cache 槽数，正整数。默认值对应 OCP HBF 双槽模型。其他值是模拟器研究扩展。通过 INI 的 `[execution.bank_cache]` 或 CLI `--set execution.bank_cache.pages_per_bank=4` 配置。 |
 | `execution.read_dispatch.policy` | `window` | 当前配置入口只提供 window 策略；API 可以注入自定义实现。 |
 | `execution.read_dispatch.wait_ps` | `10000` | 窗口等待时间；0 表示不等待累积。 |
@@ -159,7 +181,7 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 
 ### 读通路参考配置
 
-旧 INI 省略以上四项即保留既有时序。以下是只覆盖读通路的配置片段，数值用于验证重叠，不代表实测器件。将内容写入对应节，避免重复定义键。
+旧 INI 省略新增键即保留既有时序。以下是只覆盖读通路的配置片段，数值用于验证重叠，不代表实测器件。将内容写入对应节，避免重复定义键。
 
 ```ini
 [execution.bank_cache]
@@ -175,6 +197,201 @@ transfer_ps=150000
 ```
 
 可固定容量与延迟，单独把 `bank_release` 改为 `fill_complete`。若只比较旧页可见期，保留其他默认值并切换 `allocation` 为 `early_reservation`。配置、CLI 覆盖与有效配置导出使用相同键。详见[读通路](architecture.md#read-pipeline)。
+
+### 内部命令通路
+
+默认 separate 下，下面两个示例二选一，可与任意读数据通路组合。数值用于控制变量对照，单位为 ps。命令与数据沿用同一物理 Die 路由表，分别使用独立资源。配置文件、CLI 覆盖和有效配置导出共用同一组键。
+
+```ini
+[execution.core_command_link]
+mode=shared_link
+sense_occupancy_ps=16000
+program_occupancy_ps=13000
+erase_occupancy_ps=11000
+pipeline_latency_ps=20000
+```
+
+```ini
+[execution.core_command_link]
+mode=fixed_delay
+sense_latency_ps=36000
+program_latency_ps=33000
+erase_latency_ps=31000
+```
+
+第一组同一路由的连续 Sense 命令最短间隔为 16 ns，发出到达耗时 36 ns。第二组保留相同单笔延迟，独立 Bank 可同时发射。切换模式时清零不适用的参数。普通写仍由 Device 自动发起擦除。
+
+**让命令与数据共线**。采用上面第一组命令配置，将下列设置合入对应配置段。
+
+```ini
+[execution.core_data_link]
+mode=shared_link
+bandwidth_bytes_per_second=8000000000
+scheduler=round_robin
+
+[execution.core_link]
+organization=shared
+arbitration=round_robin
+```
+
+同一路由上，4 KiB 数据连续占线 512 ns。其间到达的正占线命令须等到整页传完，即便选 command_first 也不能抢占。两类同时可用时，command_first 优先发命令，data_first 优先传数据，round_robin 优先上次授权的另一类，首轮平局选命令。单边有工作即可授权，每次实际占线均更新上次类别。core_data_link.scheduler 只决定数据类内部选哪一页。方向切换耗时为零。
+
+### 读 ECC 解码
+
+下面的示例在每个 Host Channel 内共享两台流水化解码器。数值仅供实验。默认省略整个段即可沿用原时序。
+
+```ini
+[execution.ecc]
+mode=engine_pool
+scope=host_channel
+engines=2
+latency_ps=80000
+initiation_interval_ps=20000
+scheduler=fcfs
+```
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| mode | ideal | ideal 跳过解码；fixed_delay 每页独立延迟；engine_pool 计入排队及服务。 |
+| latency_ps | 0 | 单页从启动到解码完成的时长 L。ideal 必须为 0，其他模式为正。 |
+| scope | host_channel | 每 Host Channel 一个池；core_channel 按其内 Core Die Channel 分池；tsv_group 按其内 TSV 组分池，要求 execution.tsv.mode=grouped。 |
+| engines | 1 | 每池引擎数，正整数。 |
+| initiation_interval_ps | 0 | 每台引擎连续启动的最小间隔 II。engine_pool 要求 0 < II ≤ L。II=L 表示不重叠。 |
+| scheduler | fcfs | 每池先到先服务，或 round_robin 按 Die/Bank 轮转。 |
+
+后四项只在 engine_pool 下可改。示例中每台引擎每 20 ns 可接收一页，每页 80 ns 后完成。两台合计理论上限为 100 M 页/s。数据传输的流水尾延迟先于解码，若原延迟估计已包含 ECC，请拆开计费。data_ready 及对应的旧页关闭、晚选槽均在解码后。仅计整页读解码时序，详见 [R07g](design_decisions.md#adr-loop-r07g)。
+
+### ECC 独立缓冲
+
+省略本段保留原时序。以下示例在整页到达 Base Die 时释放 Bank，每个 Host Channel 可为四个在途或已到达的页保留空间。参数为实验输入。
+
+```ini
+[execution.core_data_link]
+mode=shared_link
+bandwidth_bytes_per_second=8000000000
+
+[execution.ecc]
+mode=fixed_delay
+latency_ps=512000
+
+[execution.ecc_buffer]
+mode=dedicated
+scope=host_channel
+pages_per_pool=4
+release=fill_complete
+
+[execution.read_pipeline]
+bank_release=ecc_buffer_handoff
+```
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| mode | coupled | coupled 沿用 Bank 或 Raw，其他缓冲参数保持默认。dedicated 限制容量。unlimited 仅用于消除容量上限的对照。 |
+| scope | host_channel | 每 Host Channel 一个池，或在其内按 core_channel、tsv_group 分池。后者要求 grouped TSV。与解码引擎共享范围独立。 |
+| pages_per_pool | 0 | dedicated 必须为正，其他模式必须为 0。单位为 4 KiB 页。 |
+| release | fill_complete | fill_complete 在整页填充完成归还。fill_start 在取得可写槽并实际启动填充时归还，等槽期间继续占用。 |
+
+两种独立模式要求 shared_link 数据通路与 fixed_delay 或 engine_pool 解码。授权传输时预订，序列化及流水尾期间就占用额度。池满时仅暂停该目的池的读数据候选，释放后重新仲裁。Bank、Raw 和 ECC 缓冲分别归还，晚选槽仍要求正 Raw 容量。详见 [R07h](design_decisions.md#adr-loop-r07h)。
+
+### 读 ECC 错误与重试
+
+以下为默认配置。原有 INI 可直接使用。注入与解码时序独立，ideal 模式也能在零解码时延下验证状态。
+
+```ini
+[execution.ecc_fault]
+mode = none
+script =
+seed = 1
+cecc_ppm = 0
+uecc_ppm = 0
+retry_ppm = 0
+
+[execution.read_retry]
+mode = device_managed
+max_device_retries = 3
+retry_setup_ps = 0
+
+[host.retry]
+max_read_retries = 3
+read_retry_delay_ps = 0
+```
+
+- `scripted` 需指定非空 CSV，路径相对运行进程工作目录或使用绝对路径。设备构造时检查内容。每行按物理 Channel、Die、Bank、Block（含备用块）、页和阶段唯一匹配，每次匹配重复生效，未列出的组合为 clean。首行可用下列表头。初次阶段为 0，retry 的 info 为下次阶段 1–7，允许非连续或重复阶段。cecc/uecc 的 1 表示读取次数越限，2 表示块健康原因。clean 只接受 0。
+- `stable_random` 可设置种子与三个非负 ppm，合计不超过 1,000,000，余量为 clean。由种子、物理页、阶段和该页本地 Sense 序号确定，序号在设备生命周期内跨重写累积。CECC/UECC 取原因 2，重试阶段在 1–7 循环。仅该模式接受非默认种子或非零 ppm。仅脚本模式可填写 script。
+- `device_managed` 按每条命令计算额外 Sense 次数，准备时间从解码失败开始。`host_managed` 按每个逻辑读片段计算额外重发次数，延迟从响应交付开始。两种预算均不含首次，0 禁止额外尝试，仅所选一侧生效。参见[终止语义](design_decisions.md#adr-loop-r07i)。
+
+```csv
+channel,die,bank,block,page,stage,outcome,info
+0,0,0,0,0,0,retry,5
+0,0,0,0,0,5,retry,2
+0,0,0,0,0,2,clean,0
+```
+
+在仓库根目录用 `--set execution.ecc_fault.mode=scripted --set execution.ecc_fault.script=tests/ecc_faults.csv --set execution.read_retry.mode=host_managed` 可复现上述阶段链。该[测试脚本](../tests/ecc_faults.csv)还包含页 1 与页 2 的 UECC 和 CECC。
+
+### 同页等待保护
+
+在已有 `[execution.read_retry]` 中设置下列键。缺省 `page_protection = none`，不创建保护事件。
+
+```ini
+[execution.read_retry]
+mode = host_managed
+page_protection = bounded_wait
+protection_timeout_ps = 50000000
+```
+
+仅支持 `execution.nand_scheduler.sense_order = ready_round` 和正的保护时限。50 µs 为实验默认值，从每次独立读解码失败并要求 Host 重发开始，包含响应、Host 延迟、重发累积和授权等待。匹配授权时转交已有在途填充机制。时限过短可能重新放行普通读，过长可能推迟等待者与最终排空。该参数不会改变 Host 的重试次数和重发延迟。故障源仍按上一节独立设置。参见 [R07j](design_decisions.md#adr-loop-r07j)。
+
+### TSV 分组
+
+默认 embedded 保留每条 Core Die Channel 的有效传输成本，忽略 TSV 调度选项。下面是四 Die、两条逻辑通道共享一组 8 GB/s 读数据线路的例子。将设置合入相应段，确保设备每 Host Channel 有四个 Die。
+
+```ini
+[device.topology]
+core_channels_per_ucie=2
+die_to_core_channel=[0,0,1,1]
+tsv_groups_per_ucie=1
+core_channel_to_tsv_group=[0,0]
+
+[execution.tsv]
+mode=grouped
+scope=data_only
+scheduler=round_robin
+
+[execution.core_data_link]
+mode=shared_link
+bandwidth_bytes_per_second=8000000000
+scheduler=round_robin
+
+[execution.core_link]
+organization=separate
+```
+
+- 改为两组并将映射改为 [0,1] 即可恢复独立传输。空映射随组数自动生成。有效配置输出解析后的路由和按组数计算的名义读带宽上限，未扣除空闲通道和命令竞争。8 GB/s 的单页占线仍为 512 ns。
+- grouped + data_only 下命令沿用每条逻辑通道原有设置。若要汇聚命令，设置 scope=command_and_data，并使用前文正占线的 shared_link 命令配置。此时 separate 表示每组各有命令和数据两条线路，shared 表示组内命令和数据共线。grouped + data_only 不支持 shared。
+- 共线先按 core_link.arbitration 选择类别。tsv.scheduler 按组、按类选择来源。fcfs 比较各来源最早连续就绪时刻，平局选低编号。round_robin 从上次该类获选通道之后循环查找，首次从 0 开始。数据源内部仍按 core_data_link.scheduler 调度，命令候选仍交给 NAND 策略。
+- 模型不增加页缓冲、传播延迟或第二次序列化。详见 [TSV 决策](design_decisions.md#adr-loop-r07f)。
+
+### 有限带宽示例
+
+独立示例，沿用默认的零 transfer_ps。下列速率与延迟仅用于检查阶段时间。若设备有四个 Die，可另设 `device.topology.core_channels_per_ucie=2` 和 `device.topology.die_to_core_channel=[0,0,1,1]`。
+
+```ini
+[execution.core_data_link]
+mode=shared_link
+bandwidth_bytes_per_second=16000000000
+pipeline_latency_ps=20000
+scheduler=fcfs
+
+[execution.bank_cache]
+allocation_timing=sense_start
+victim_hit_closure=transfer_start
+
+[execution.cache_fill]
+latency_ps=40000
+```
+
+旧 allocation 是预设。early_eviction 展开为 sense_start / allocation，early_reservation 为 sense_start / sense_complete，late_allocation 为 data_ready / allocation。两个新键分别覆盖对应维度，effective.ini 注释给出最终解析值。fill_start 表示首次尝试填充时关闭旧页，再等已有引用交接。理想端口下早选槽的 data_ready 与 fill_start 同时关闭，有限端口下后者等首次写授权。晚选槽在成功选槽时关闭。所有配置均在整页填充完成后允许新命中。
 
 ## faults：故障输入
 
@@ -227,3 +444,100 @@ C++ 装配流程位于 [统一配置实现](../src/configuration/simulation_conf
 `TensorBridgeConfiguration::global_chunk_bytes`默认4096字节，必须为正的64B倍数，通过适配器构造函数提供。它只组织父访存的Global子范围，不是设备几何或命令窗口，因此不增加核心INI配置项。`access()`的`compute`是本次访存前的显式计算Tick数；默认0使用因果续体。`advance_compute()`独立推进相同单位的计算区间及尾段。tensor范围与content由注册表给出。详见[tensor桥接](tensor_bridge.md)。
 
 可选Qwen实验的`--tensor/--offset/--bytes`、`--max-new`、`--compute-ps/--tail-ps`属于外部执行器/输入模型，保留在实验CLI，不加入核心INI。`--resident`覆盖既有Host预算，`--config`使用既有后端解析；具体默认值、覆盖优先级和选中范围限制见[Qwen参数表](../experiments/qwen_online/README.md#运行)。固定计算间隔不来自OCP或GPU实测，不能与链路/介质校准参数混为一谈。
+
+## Host 整块刷新
+
+旧配置默认 `notify_only`，保留通知回调。以下示例允许最多两个 Die 并发维护。
+
+```ini
+[host.refresh]
+mode=on_status
+policy=idle_die
+max_active_tasks=2
+max_defer_ps=0
+```
+
+- `on_status` 收到 0x5 或 0x4 后按逻辑块及内容版本合并任务。0x4 原读仍失败。重写前须有完整成功覆盖和可靠副本。按每页 64 个片段为 `[host] retained_fragments` 预留空间，或在加载前注册 `HostDriver::set_refresh_source`。外部副本同步取样，尚未模拟取回延迟。副本缺失会使运行报告失败，禁止开始破坏性重写。
+- `immediate`（默认策略）在满足安全条件后尽早建立读栅栏。`idle_die` 等该 Die 无在途或当前可发前台读。`deferred` 等当前登记的 Global 全部结束，包含未来才释放的输入。增量输入不要求关闭输入源。
+- `max_active_tasks` 默认为 1，必须为正，跨通道合计，从建立栅栏开始计。`max_defer_ps` 默认 0 表示无限期等待策略条件。非零时从首次排队计时，到期只放宽策略条件，仍受并发上限、副本校验、版本及在途排空限制。
+- `[execution.ecc_fault] refresh_effect` 默认 `persistent`。脚本故障可选 `until_refresh`。已观察故障的物理块在后续从页 0 至末页成功完整重写后清除对应块的脚本故障，普通整块覆盖也能触发。初始化预写不会提前消除尚未观察到的故障。详见 [R07k](design_decisions.md#adr-loop-r07k)。
+
+## Bank Cache SRAM
+
+默认 `[execution.sram] mode=ideal`，保留原有固定延迟和事件顺序。下例在每个 Die 对应的 Cache 之间共享一个 4 GB/s 端口。数值用于实验，未校准。
+
+```ini
+[execution.sram]
+mode=shared
+scope=die
+shared_ports=1
+shared_bandwidth_bytes_per_second=4000000000
+scheduler=round_robin
+fill_quantum_bytes=256
+miss_return=forward
+```
+
+独立端口的替代配置如下。两方向可并行，本例峰值合计为 8 GB/s。
+
+```ini
+[execution.sram]
+mode=separate
+scope=die
+read_ports=1
+write_ports=1
+read_bandwidth_bytes_per_second=4000000000
+write_bandwidth_bytes_per_second=4000000000
+```
+
+| 键 | 默认值 | 语义 |
+|---|---|---|
+| mode | ideal | ideal、separate、shared。只对当前模式的端口设置非默认值。 |
+| scope | bank | bank、die、core_channel、host_channel。每个 Host Channel 独立划分，拓扑改变时重新计算资源归属。 |
+| read_ports / write_ports / shared_ports | 各 1 | 正整数，每个资源池的端口数。 |
+| read_bandwidth_bytes_per_second / write_bandwidth_bytes_per_second / shared_bandwidth_bytes_per_second | 各 0 | 每个有效端口须显式给出正整数 B/s。 |
+| scheduler | fcfs | shared 可改为 read_first、fill_first、round_robin。FCFS 同时就绪按入队序，RR 双方有请求且此前无授权时先写。 |
+| max_consecutive | 64 | 正整数，仅在 shared 优先级调度下生效。双向持续竞争时，优先方向连续获胜达到阈值后下一次让给另一方向。 |
+| fill_quantum_bytes | 4096 | 64、128、256、512、1024、2048 或 4096。每页同时只发一个段，段末重新排队。 |
+| miss_return | forward | forward 在完整填充后返回触发读，readback 再走一次 64 B 端口读。 |
+
+端口占用 ps 为本段字节数乘 10¹² 除以带宽向上取整。每笔 64 B 读另加 `execution.media_timing.cache_access_ps`，每页最后一段后另加一次 `execution.cache_fill.latency_ps`。两种额外延迟均不占端口。`victim_hit_closure=fill_start` 的关闭时刻可早于 `execution.ecc_buffer.release=fill_start` 的归还时刻，后者必须实际开始写入。见 [R07l](design_decisions.md#adr-loop-r07l)。
+
+## Program 数据传输
+
+默认 `execution.program_data_link.mode=ideal`，命令到达后立即启动编程。配置 `fixed_delay` 时，`transfer_ps` 为非负固定延迟（默认 0），不占线。其他模式下该值须为零。写通路不接受 auto。以下示例让读写共用每条 8 GB/s 数据线路。
+
+```ini
+[execution.core_data_link]
+mode=shared_link
+bandwidth_bytes_per_second=8000000000
+scheduler=round_robin
+pipeline_latency_ps=0
+
+[execution.program_data_link]
+mode=shared_link
+```
+
+写 shared_link 要求读通路同为 shared_link，继承其路由、带宽、整页仲裁和流水尾。每次 4096 B 占线 512 ns，额外流水尾不占线。命令是否共线由 execution.core_link.organization 决定。TSV 分组只改变共享范围。读写换向、写编码和附加校验字节不另计费。对照固定延迟可改用 `mode=fixed_delay` 和 `transfer_ps=512000`。保持介质 Program 参数只表示实际编程时长，避免把数据搬运重复计入。见 [R07m](design_decisions.md#adr-loop-r07m)。
+
+## Base Die clock
+
+All durations use integer ps. Omit the section for the original behavior. Example for a synchronous 1 GHz Base Die model:
+
+```ini
+[execution.clock]
+mode=synchronous
+period_ps=1000
+phase_ps=0
+phase_seed=0
+align_acceptance=true
+align_timer=true
+align_nand_issue=true
+same_edge=arrival_first
+timer_resolution_ps=1
+```
+
+- `ideal` (default) preserves the legacy pump and timer order. `synchronous` uses one phase in [0, period). `independent_phase` requires phase_ps=0 and derives each phase from phase_seed and channel ID. Period and timer resolution must be positive.
+- The three switches control formal acceptance, positive timer expiry and NAND selection. Threshold, Batch and zero wait act on acceptance. Timer resolution rounds the configured wait upwards even in ideal mode. Then add the first arrival and optionally round expiry up to the next inclusive edge.
+- In clocked mode `arrival_first` samples inputs before expiry in that causal round. `timer_first` closes first. Custom dispatch callbacks require ideal mode and 1 ps resolution.
+- All fields support CLI `--set execution.clock.mode=independent_phase` and effective INI export. Clock phases start at simulation zero and persist through preload.
+- The live GPU adapter separately accepts `HBF_EVENTLAB_GPU_ISSUE_CLOCK=legacy` (default) or `rational` for the GPU controller issue grid. Rational mode rounds the configured core frequency to kHz, then uses ceil(n × 10^12 / Hz) ps for absolute edge n. This leaves GPU observation timestamps and the backend clock independent.

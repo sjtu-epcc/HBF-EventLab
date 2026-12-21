@@ -1,0 +1,6 @@
+channel,die,bank,block,page,stage,outcome,info
+0,0,0,0,0,0,retry,5
+0,0,0,0,0,5,retry,2
+0,0,0,0,0,2,clean,0
+0,0,0,0,1,0,uecc,1
+0,0,0,0,2,0,cecc,2

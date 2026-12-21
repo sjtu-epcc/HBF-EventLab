@@ -194,6 +194,8 @@
 | [ADR-D10](#adr-d10) | 读 ticket 固定目标到完成；有界结果所有权与 MOCS credit 保留至 Host 交付。 | 每 command 一次响应：直接规定；lease 与响应副本：受规范约束，机制未指定；独立 ID 与关闭清理：无直接规定 | 行为要求；实现机制；实现保障 | 已实现；V1 |
 | [ADR-D11](#adr-d11) | 内部 erase 或映射门禁采用未接受的 Backpressured；已有 Pending 转发与补片继续排空。 | 内部等待的接收边界：规范未明确边界下的项目解释；lease 门禁及排空：受规范相关约束，机制未指定 | 行为要求（项目解释）；实现机制；实现保障 | 背压、RX 重试与候选等待已接入；V1 |
 | [ADR-D12](#adr-d12) | discard/remap 后以新内容代隔离旧数据；尚未绑定新内容的防御性读返回 0x7。 | 旧内容隔离：受规范约束，机制未指定；禁止访问期间的防御性 0x7：无直接规定，属于模型边界选择 | 实现机制；模型／输入假设 | 防御性读取及内容代隔离已实现；V1；损坏目标 remap 仍有限制 |
+| [ADR-LOOP-SENSE-VAR](#adr-loop-sense-var) | Sense 固定时延、页间差异和逐次波动。 | 无直接规定 | 时序模型 | 已实现；V1 |
+| [ADR-LOOP-CLK](#adr-loop-clk) | Base Die 采样、读 Timer 和 NAND 授权边界，可选独立 Channel 初相位。 | 受规范约束，机制未指定；同沿裁决为项目解释 | 时序模型 | 已实现；V1 |
 | [ADR-LOOP-E01](#adr-loop-e01) | 同一Tick内用因果轮次推进零延迟反馈，不随意增加Tick。 | 无直接规定 | 实现机制；实现保障 | 已实现于当前子集；V1 |
 | [ADR-LOOP-E02](#adr-loop-e02) | 截止Tick先处理正常因果闭包；只有正式接受并进入组装的补片才能救回DLU。 | 规范歧义或未明确边界下的项目解释 | 行为要求（项目解释） | 已实现于当前子集；V1 |
 | [ADR-LOOP-E03](#adr-loop-e03) | 同Tick组装deadline冻结为一批，整批终结后才推进其反馈。 | 规范歧义或未明确边界下的项目解释 | 行为要求（项目解释）；实现保障 | 已实现于当前子集；V1 |
@@ -208,13 +210,24 @@
 | [ADR-LOOP-P08](#adr-loop-p08) | 有序Pending成功转发/0xA组合仍报LIMIT-READ-001模型能力诊断。 | 无直接规定 | 模型／输入假设；实现保障 | 已实现于当前子集；V1 |
 | [ADR-LOOP-P09](#adr-loop-p09) | 按原因和对象一次性订阅，版本复核避免漏唤醒，重复通知合并，回调后重查。 | 无直接规定 | 实现机制；实现保障 | 已实现于当前子集；V1 |
 | [ADR-LOOP-P10](#adr-loop-p10) | 物理lease析构只更新计数与dirty标记，在稳定边界统一发布释放通知。 | 无直接规定 | 实现保障 | 已实现于当前子集；V1 |
-| [ADR-LOOP-R01](#adr-loop-r01) | 显式Core Channel路由接在UCIe与Die之间，当前无限带宽、零延迟、不争用。 | 拓扑受规范约束；无限带宽/零延迟无直接规定 | 模型／输入假设；实现机制 | 已实现于当前子集；V2 |
+| [ADR-LOOP-R01](#adr-loop-r01) | Core Die Channel 按既有拓扑路由，读数据可选理想、固定延迟或共享传输。 | 受规范约束，机制未指定 | 模型／输入假设；实现机制 | 已实现于当前子集；V2 |
 | [ADR-LOOP-R02](#adr-loop-r02) | 每个物理Bank同一时刻最多一个read/program/erase，独立Bank可并行；不全程锁祖先Die。 | 受规范约束，机制未指定（保守资源基线） | 模型／输入假设；实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R03](#adr-loop-r03) | NAND选择、UCIe响应仲裁和窗口释放分属不同策略，Device先过滤合法候选。 | 受规范约束，机制未指定 | 可配置策略；实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R04](#adr-loop-r04) | 同 Bank 的 sense 顺序由正式接受序或就绪轮次确定。 | 同 Bank 保序由规范规定，排序起点由模型选择 | 行为要求与模型参数 | 已实现 |
 | [ADR-LOOP-R05](#adr-loop-r05) | 每Bank两个页Cache；合法命中不等待读窗口，发射sense前再次查Cache。 | 双缓存和及时命中服务：直接规定；查询流水组织：受规范约束，机制未指定 | 行为要求；实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R06](#adr-loop-r06) | Cache替换仅选择未填充、未被结果引用的槽，无效槽优先，随后选最久未用。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R07](#adr-loop-r07) | 读结果占用有界存储，填充后由 Cache 保护到 Egress 交接。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07b](#adr-loop-r07b) | 4 KiB 页传输与 Core Die Channel 仲裁。 | 受规范约束，机制未指定 | 实现机制；可配置策略 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07d](#adr-loop-r07d) | 独立 Core Die Channel 命令通路与自动擦除。 | 受规范约束，机制未指定 | 实现机制；可配置策略 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07e](#adr-loop-r07e) | Core Die Channel 命令与读数据共线及类间仲裁。 | 无直接规定 | 模型假设；可配置策略 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07f](#adr-loop-r07f) | TSV 分组与跨 Core Die Channel 仲裁。 | 无直接规定 | 模型假设；可配置策略 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07g](#adr-loop-r07g) | Base Die 读 ECC 解码时序与引擎共享。 | 受规范约束，机制未指定 | 模型假设；可配置策略 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07h](#adr-loop-r07h) | ECC 页缓冲、传输背压与 Bank 移交。 | 无直接规定 | 模型假设；可配置策略 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07i](#adr-loop-r07i) | ECC 结果、读重试与刷新通知。 | 受规范约束，机制未指定 | 协议行为与模型选择 | 已实现于当前子集；V1 |
+| [ADR-LOOP-R07l](#adr-loop-r07l) | Bank Cache SRAM 端口、填充仲裁和触发读返回路径。 | 受规范约束，机制未指定 | 物理资源模型 | 默认 ideal；V1 |
+| [ADR-LOOP-R07k](#adr-loop-r07k) | Host 状态触发整块刷新与维护写恢复。 | 受规范约束，机制未指定 | Host 维护策略 | 默认仅通知；V1 |
+| [ADR-LOOP-R07j](#adr-loop-r07j) | Host 重试期间的同页等待保护。 | 受规范约束，机制未指定 | 实验调度策略 | 默认关闭；V1 |
+| [ADR-LOOP-R07c](#adr-loop-r07c) | 关闭旧页命中与整页填充服务。 | 受规范约束，机制未指定 | 实现机制；可配置策略 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R07a](#adr-loop-r07a) | 读通路的中间页容量、传输延迟和 Bank 释放边界。 | 无直接规定 | 模型／输入假设；可配置策略 | 已实现于当前子集；V1 |
 | [ADR-LOOP-R08](#adr-loop-r08) | erase/program/failure/remap改变介质时失效Cache标签，但保留受保护的已确定结果。 | 受规范约束，机制未指定 | 实现机制；实现保障 | 已实现于当前子集；V1 |
 | [ADR-LOOP-W01](#adr-loop-w01) | 每UCIe channel一个读累积窗口，可覆盖其下多个Die/Bank。 | 受规范约束，机制未指定 | 实现机制 | 已实现于当前子集；V1 |
@@ -767,7 +780,7 @@
 | 实现位置（成员/函数） | [BlockWriteOrder::can_start()](../src/runtime/block_write_order.cpp)；[WritePath::blocks_ 以 LogicalBlockKey 分离](../include/hbf_eventlab/runtime/write_path.hpp) |
 | 验证测试与覆盖 | [T03](verification.md#t03) 直接检查 next-page admission；[T11](verification.md#t11)/[T19](verification.md#t19) 检查 remap 后旧游标不能沿用；不同块资源争用未测试。 |
 | 实现状态/验证状态 | 已实现于功能模型；V2 |
-| 已知限制 | 跨块资源争用由 DeviceDriver 的 Bank/UCIe 模型处理，Core Channel 当前为理想链路，见 ADR-LOOP-R01/R02/L04。写顺序条款的范围解释见本条规范依据。 |
+| 已知限制 | 跨块资源争用由 DeviceDriver 的 Bank/UCIe 模型处理，读数据可共享 Core Die Channel，写传输仍理想，见 ADR-LOOP-R01/R02/L04。写顺序条款的范围解释见本条规范依据。 |
 
 <a id="adr-w06"></a>
 
@@ -913,7 +926,7 @@
 | 实现位置（成员/函数） | [ReplayState::program_failed() / required_through_](../include/hbf_eventlab/runtime/replay_state.hpp)；[submit() 阻止越过恢复终点](../src/runtime/write_path.cpp)；[program_succeeded()](../include/hbf_eventlab/runtime/replay_state.hpp) |
 | 验证测试与覆盖 | [T14](verification.md#t14) 检查失败页2→重放0..2→Host 重发3；[T17](verification.md#t17) 检查更远合并终点。 |
 | 实现状态/验证状态 | 已实现；V1 |
-| 已知限制 | 普通 refresh 的范围不能自动等同故障前缀；完整 Host refresh 调度尚不存在。 |
+| 已知限制 | 普通 refresh 的范围不能自动等同故障前缀；状态触发的整块刷新见 [R07k](#adr-loop-r07k)。 |
 
 <a id="adr-r03"></a>
 
@@ -931,7 +944,7 @@
 | 实现位置（成员/函数） | [program_failed(): required_through_/last_failure_/failure_count_](../include/hbf_eventlab/runtime/replay_state.hpp)；[program_failure() 调用 replay_](../src/runtime/block_write_order.cpp)；[BlockWriteOrder::replay_](../include/hbf_eventlab/runtime/block_write_order.hpp) |
 | 验证测试与覆盖 | [T17](verification.md#t17) 覆盖更早页、同终点、page0 再失败；[T18](verification.md#t18) 覆盖连续备用块替换。 |
 | 实现状态/验证状态 | 已实现；V1 |
-| 已知限制 | 合并的是恢复范围，不是 Host 通知、请求数据或响应；不能声称实现了完整 §5.7 Host refresh 去重。 |
+| 已知限制 | 合并的是恢复范围，不是 Host 通知、请求数据或响应；Host 通知合并由 [R07k](#adr-loop-r07k) 单独处理。 |
 
 <a id="adr-r04"></a>
 
@@ -967,7 +980,7 @@
 | 实现位置（成员/函数） | [finish_program() 终止旧请求](../src/runtime/write_path.cpp)；[submit() 仍接收 HostCommand Write](../src/runtime/write_path.cpp)；[HostDriver::receive / make_replay](../src/host/host_driver.cpp)；[WriteRetentionStore](../include/hbf_eventlab/host/retention_store.hpp#L15)。 |
 | 验证测试与覆盖 | [T14](verification.md#t14)/[T17](verification.md#t17) 检查旧后继没有复活；[T18](verification.md#t18) 检查替换后仍需 Host 数据；[Host：recovery_once](../CMakeLists.txt#L149)、[Host：missing_retention](../CMakeLists.txt#L149)、[Host：persistent_failure](../CMakeLists.txt#L149) 覆盖自动恢复、数据缺失和恢复预算耗尽。 |
 | 实现状态/验证状态 | 设备语义及自动 Host replay 已接入；V2（有限 workload 子集） |
-| 已知限制 | Host 使用有限 WriteRetentionStore 保留原内容，缺数据或预算耗尽时明确终止相关逻辑工作；没有从 NAND 补齐恢复数据、完整 refresh 通知表或自动 refresh 调度。 |
+| 已知限制 | Host 使用有限 WriteRetentionStore 保留原内容，缺数据或预算耗尽时明确终止相关逻辑工作；不从 NAND 补齐缺失数据。整块刷新可另接外部副本。 |
 
 <a id="adr-r06"></a>
 
@@ -1485,7 +1498,7 @@
 | 实现位置（成员/函数） | [WriteStatus / ReadStatus](../include/hbf_eventlab/common/types.hpp#L106)；[WritePath::submit / reject](../src/runtime/write_path.cpp)；[ReadPath::submit / response_delivered](../src/runtime/read_path.cpp#L70)；[DeviceDriver](../src/runtime/device_driver.cpp)。 |
 | 验证测试与覆盖 | [T12](verification.md#t12)～[T20](verification.md#t20) 覆盖基础写响应；`basic_errors`、`shared_credit`、`ingress_scope`、`event_error_order` 覆盖建模错误及作用域；[Device：ordered_error](../CMakeLists.txt#L158)、[Device：ordered_late_error](../CMakeLists.txt#L162) 覆盖显式组内错误交付。未覆盖完整 AXI、Die blocked 或 ECC 警告。 |
 | 实现状态/验证状态 | 部分实现；V2 |
-| 已知限制 | 已建模地址越界和 User 错误产生 0x1/0x3；未支持的 API 形状等仍是诊断。旧 axi_id 不自动转成 read_group；读 0x4/0x5/0x6/0x8/0x9、Die 级传播等未实现。Table13 的 DLU 作用域需随异步退役等扩展继续检查，不能用当前单 command 拒绝概括全部 0x6/0x8。 |
+| 已知限制 | 已建模地址越界和 User 错误产生 0x1/0x3；未支持的 API 形状等仍是诊断。旧 axi_id 不自动转成 read_group；读 0x4–0x6 见 [R07i](#adr-loop-r07i)，0x8/0x9、Die 级传播等未实现。Table13 的 DLU 作用域需随异步退役等扩展继续检查，不能用当前单 command 拒绝概括全部 0x6/0x8。 |
 
 <a id="adr-e07"></a>
 
@@ -1495,7 +1508,7 @@
 |---|---|
 | 规范关系 | 等时刻事件顺序：沿用规范未明确边界下的项目解释；一次最终响应与生命周期：受规范约束，机制未指定 |
 | 条目性质 | 行为要求（项目解释）；实现保障 |
-| 分类边界说明 | 新增的是读写错误竞争的集成验证，未新增全局 phase。Completion→Arrival→Deadline 仍是 E01 的项目规则；同一命令在一次入口检查中的错误先后是另一维度。 |
+| 分类边界说明 | 新增的是读写错误竞争的集成验证，未新增全局 phase。默认沿用 Completion→Arrival→Deadline，时钟模式另见 [CLK](#adr-loop-clk)；同一命令在一次入口检查中的错误先后是另一维度。 |
 | 规范依据/无直接依据说明 | REQ-TIMEOUT、REQ-RESPONSE 规定超时及响应范围；规范未给出本模拟器的 Tick/phase 排序。 |
 | 关联要求/条目 | REQ-TIMEOUT、REQ-RESPONSE、[ADR-E01](#adr-e01)、[ADR-H09](#adr-h09)、[ADR-W11](#adr-w11) |
 | 选择理由 | 用事件序列决定当时有效状态，避免在响应已确定后追溯改变结果或重复完成。 |
@@ -1577,7 +1590,7 @@
 | 实现位置（成员/函数） | [ExecutionConfiguration](../include/hbf_eventlab/architecture/execution_configuration.hpp)；[DeviceDriver::execute_media](../src/runtime/device_driver.cpp#L277)；[Tick](../include/hbf_eventlab/common/types.hpp)；[组件示例](../examples/foundations_demo.cpp) |
 | 验证测试与覆盖 | 资源、时延参数执行和 Host 反馈的功能覆盖见 [验证矩阵](verification.md#2-测试矩阵)。物理时延与硬件成本未校准；功能测试通过不改变该结论。 |
 | 实现状态/验证状态 | 演示模型已实现；V0（参数校准未做） |
-| 已知限制 | 已实现 Bank、UCIe 和有界缓冲的功能资源模型；Core Channel 采用理想链路。没有可靠器件时延、功耗或面积校准；C++ 容器耗时/内存不能直接解释为硬件开销。 |
+| 已知限制 | 已实现 Bank、UCIe 和有界缓冲的功能资源模型；Core Die Channel 默认理想，可分别启用共享命令和读数据通路。没有可靠器件时延、功耗或面积校准；C++ 容器耗时/内存不能直接解释为硬件开销。 |
 
 ### D. 读取和维护策略接口
 
@@ -1647,11 +1660,11 @@
 | 规范依据/无直接依据说明 | Table12、§5.4.3、§11.5.1.1/2/3/7；当前错误响应没有有效 DataToken，成功响应才携带 token。 |
 | 关联要求/条目 | REQ-RESPONSE、REQ-READFORWARD、REQ-SCOPE、[ADR-D01](#adr-d01)、[ADR-D02](#adr-d02) |
 | 选择理由 | 以接收、Pending 转发、介质读完成和响应交付构成功能边界；当前已与 DeviceDriver/HostDriver 接通，便于独立验证错误语义及集成调度。 |
-| 模型假设/参数依据 | ReadPath 保留 Regular/Batch hint；DeviceDriver 管理读窗口、Cache 与 Bank 调度。数据仍以 DataToken 表达，不保存真实 64B 位数据，不实现 ECC 解码。 |
+| 模型假设/参数依据 | ReadPath 保留 Regular/Batch hint；DeviceDriver 管理读窗口、Cache 与 Bank 调度。数据仍以 DataToken 表达，不保存真实 64B 位数据，[读 ECC](#adr-loop-r07g) 只计时序，不计算纠错码。 |
 | 实现位置（成员/函数） | [ReadSubmission/ReadResponse/ReadOperation 与范围说明](../include/hbf_eventlab/runtime/read_path.hpp)；[submit()](../src/runtime/read_path.cpp)；[finish_read()](../src/runtime/read_path.cpp) |
 | 验证测试与覆盖 | [T21](verification.md#t21)、[T23](verification.md#t23)、[T24](verification.md#t24)：基本错误、转发、未写页、介质读与响应生命周期。 |
 | 实现状态/验证状态 | 最小功能路径已实现；V2（相对于完整规范读路径） |
-| 已知限制 | 读 0x4/0x5/0x6/0x8/0x9、CECC/UECC、广域故障和 read burst 未实现。显式 read_group 已支持普通读组内顺序；旧 axi_id 不自动映射为组，完整 AXI 编码及有序 Pending 组合未支持。 |
+| 已知限制 | 读 0x4–0x6 见 [R07i](#adr-loop-r07i)，0x8/0x9、广域故障和 read burst 未实现。显式 read_group 已支持普通读组内顺序；旧 axi_id 不自动映射为组，完整 AXI 编码及有序 Pending 组合未支持。 |
 
 <a id="adr-d05"></a>
 
@@ -1723,7 +1736,7 @@
 | 实现位置（成员/函数） | [已退役检查](../src/runtime/read_path.cpp)；[物理目标不可用分支](../src/runtime/read_path.cpp)；[repair_block() 与首次退役错误](../src/runtime/write_path.cpp) |
 | 验证测试与覆盖 | [T28](verification.md#t28)：没有 replay 义务的坏目标、无 spare 修复、首次写 0x8、后续读写 0x1 且无新 DLU/erase。 |
 | 实现状态/验证状态 | 块级事实分流已接入；V1；读主动退役与广域异步退役未实现 |
-| 已知限制 | 当前 0x2 是临时策略；未来故障模型应给出明确事实后再决定 0x4/0x5/0x6/0x8/0x9，不能用物理待替换标志代替它们的条件。 |
+| 已知限制 | 当前 0x2 是临时策略；读 0x4–0x6 由独立解码结果决定，0x8/0x9 仍待建模，不能用物理待替换标志代替它们的条件。 |
 
 <a id="adr-d09"></a>
 
@@ -1925,7 +1938,7 @@
 | 实现位置（函数／成员） | [ReadPath::issue_impl](../src/runtime/read_path.cpp#L159)；[void ReadPath::finish_read](../src/runtime/read_path.cpp#L199)；[auto fill=cache_.begin_fill](../src/runtime/device_driver.cpp#L362) |
 | 验证测试与覆盖 | issue时读值固定、后续变化不改已确定数据、lease释放。<br>[生命周期：issue_sampling](../CMakeLists.txt#L169)；[生命周期：issue_rollback](../CMakeLists.txt#L169)；[Device：rewrite_saved_read](../CMakeLists.txt#L162) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
-| 已知限制 | 不模拟NAND cell、电荷、ECC或sense中途变化；Cache命中走独立保护路径。 |
+| 已知限制 | 不模拟NAND cell、电荷、ECC 位错误或sense中途变化；Cache命中走独立保护路径。 |
 
 <a id="adr-loop-p04"></a>
 
@@ -2059,21 +2072,21 @@
 
 <a id="adr-loop-r01"></a>
 
-#### ADR-LOOP-R01｜显式Core Channel路由接在UCIe与Die之间，当前无限带宽、零延迟、不争用。
+#### ADR-LOOP-R01｜Core Die Channel 按既有拓扑路由，读数据可选理想、固定延迟或共享传输。
 
 | 字段 | 记录 |
 |---|---|
-| 规范关系 | 拓扑受规范约束；无限带宽/零延迟无直接规定 |
+| 规范关系 | 受规范约束，机制未指定 |
 | 条目性质 | 模型／输入假设；实现机制 |
 | 分类边界说明 | 第4章拓扑与理想传输假设分开；缺少可用的速率依据不等于物理Core链路没有开销。 |
 | 规范依据／无直接依据说明 | 第4章Base/Core组织；§5.1.2数值是UCIe module的吞吐，不能直接赋给Core Channel。 |
 | 关联要求／条目 | REQ-ADDR；REQ-MODEL；[ADR-LOOP-R02](#adr-loop-r02)；[ADR-LOOP-M02](#adr-loop-m02) |
-| 选择理由 | 先保持拓扑和路由扩展位置，不为未知内部带宽编造精确值。 |
+| 选择理由 | 将读数据送入物理 Die 对应的通路，保留旧配置的理想路由，分开比较固定服务时间与共享排队。 |
 | 模型假设／参数依据 | 默认每UCIe channel一个Core Channel；空路由表使用die%count，不增加Die/容量。 |
-| 实现位置（函数／成员） | [CoreChannelTopology::CoreChannelTopology](../src/architecture/topology_configuration.cpp)；[CoreChannelTopology::core_channel](../include/hbf_eventlab/architecture/topology_configuration.hpp)；[topology_.core_channel](../src/runtime/device_driver.cpp#L330) |
+| 实现位置（函数／成员） | [CoreChannelTopology::CoreChannelTopology](../src/architecture/topology_configuration.cpp)；[CoreChannelTopology::core_channel](../include/hbf_eventlab/architecture/topology_configuration.hpp)；[CoreDataLink](../src/runtime/core_data_link.cpp) |
 | 验证测试与覆盖 | 拓扑配置和独立Bank并行；没有真实Core带宽验证。<br>[Device：configuration](../CMakeLists.txt#L160)；[Device：bank_parallel](../CMakeLists.txt#L156) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V2。 |
-| 已知限制 | 暂不提供可替换Core链路执行接口，未来需要新增争用模型。 |
+| 已知限制 | 命令通路见 [R07d](#adr-loop-r07d)，默认与读数据独立，可选 [共线](#adr-loop-r07e)。可按 [R07f](#adr-loop-r07f) 模拟 TSV 争用。Program 数据按 [R07m](#adr-loop-r07m) 可选计费，方向切换为零。 |
 
 <a id="adr-loop-r02"></a>
 
@@ -2192,11 +2205,260 @@
 | 分类边界说明 | §5.3.1 的保序、命中及结果正确性约束仍适用。中间页的位置、容量、额外传输时间和允许下一次 Sense 的内部边界均为项目选择。 |
 | 关联要求／条目 | [ADR-LOOP-R06](#adr-loop-r06)、[ADR-LOOP-R07](#adr-loop-r07) |
 | 选择理由 | 分开观察介质忙、传输与等槽，防止通过无限暂存消除背压。 |
-| 模型假设／参数依据 | 默认无独立 Raw Buffer、零传输时延、填充完成释放 Bank。延迟分配和提前移交均要求正容量。在发射前保守预订，直到填充完成才归还。详见[参数](parameters.md#读通路参考配置)。 |
+| 模型假设／参数依据 | 默认无独立 Raw Buffer、零传输时延、填充完成释放 Bank。延迟分配和 Raw 移交均要求正 Raw 容量。Raw 在发射前预订，默认在填充完成归还，独立 ECC 缓冲模式见 [R07h](#adr-loop-r07h)。详见[参数](parameters.md#读通路参考配置)。 |
 | 实现位置（函数／成员） | [读流水](../src/runtime/read_pipeline.cpp)、[配置验证](../src/architecture/execution_configuration.cpp) |
 | 验证测试与覆盖 | [late_victim、raw_overlap、raw_duplicate、raw_pressure、raw_remap、raw_modes](../tests/device.cpp) 覆盖重叠、满载、重复读、映射失效与同 Tick 交接。 |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
 | 已知限制 | 固定传输延迟未校准。同 Bank 有未完成的填充时，编程和擦除保守等待。 |
+
+<a id="adr-loop-r07b"></a>
+
+#### ADR-LOOP-R07b｜4 KiB 页传输与 Core Die Channel 仲裁
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 受规范约束，机制未指定 |
+| 条目性质 | 实现机制；可配置策略 |
+| 规范依据与边界 | OCP v0.7.0 §4.4 明确 Base Die 调度 Core 数据传输，§4.5 区分 Host Channel 存储池，§4.6 明确内部最小逻辑粒度 4 KiB。Figure 4 的两通路是示例。整页不可抢占、仲裁、有效带宽及流水延迟无直接数值或机制规定。 |
+| 关联要求／条目 | [R01](#adr-loop-r01)、[R07a](#adr-loop-r07a)。保留 Sense 次序与响应保序。 |
+| 选择理由 | 将单笔时延、共享排队、流水尾延迟独立测量。Cache Hit 跳过内部传输。 |
+| 模型假设／参数依据 | 每 (Host Channel, Core Die Channel) 一条读通路。队列引用已持有 Bank 或 Raw 条目的操作，不添加页存储。相同因果轮次先收集完成，再授权。FCFS 按就绪 Tick 和 ticket，轮转按 Die/Bank 循环，同 Bank 保持 FIFO。序列化占用 ceil(4096 × 10^12 / 有效 B/s) ps，流水尾延迟不占通路。速率包含 TSV 成本。可按 [R07f](#adr-loop-r07f) 改变序列化资源的共享范围。 |
+| 实现位置 | [传输资源和调度](../src/runtime/core_data_link.cpp)、[参数](parameters.md#有限带宽示例) |
+| 验证测试与覆盖 | [core_parallel、core_arbitration、core_backpressure](../tests/device.cpp) 覆盖同轮竞争、跨 Die 分组、独立通路、轮转、重复读和背压。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 无额外 ECC 字节、写回争用、分段传输或实测带宽校准。 |
+
+<a id="adr-loop-r07c"></a>
+
+#### ADR-LOOP-R07c｜关闭旧页命中与整页填充服务
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 受规范约束，机制未指定 |
+| 条目性质 | 实现机制；可配置策略 |
+| 规范依据与边界 | §5.3.1 第 5–8 条约束读保序、缓存容量和合法命中的服务。NCBB 定义页大小的缓存。旧标签寿命、填充时延和整页可见性是项目选择，服务时间无直接规定。 |
+| 关联要求／条目 | [R07](#adr-loop-r07)、[R07a](#adr-loop-r07a)、[R08](#adr-loop-r08) |
+| 选择理由 | 将何时选槽、何时停止接受旧页的新命中、何时可服务新页分别表达，保证受保护结果不被覆盖。 |
+| 模型假设／参数依据 | 旧 allocation 仍是预设。提前预留时可在选槽、Sense 完成、传输授权、数据到达、首次尝试填充时关闭旧页。后两者在理想端口下同 Tick，有限端口的差异见 [R07l](#adr-loop-r07l)。晚选槽时只在成功分配时关闭。首次尝试先关入口再等旧引用，避免新命中延长等待。等槽结束后才开始独立填充服务。整页完成才允许新页命中并释放 Raw 预算。映射失效不复活标签。 |
+| 实现位置 | [读流水](../src/runtime/read_pipeline.cpp)、[配置](../src/architecture/execution_configuration.cpp) |
+| 验证测试与覆盖 | [core_closure、core_protection、raw_remap](../tests/device.cpp)、[core_stages](../tests/statistics.cpp) 及配置往返。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 不含局部可见、提前返回和实际纠错。可选[有限 SRAM 端口](#adr-loop-r07l)。可选[解码时序](#adr-loop-r07g)。额外填充时间默认 0。 |
+
+<a id="adr-loop-r07d"></a>
+
+#### ADR-LOOP-R07d｜独立 Core Die Channel 命令通路与自动擦除
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 受规范约束，机制未指定 |
+| 条目性质 | 实现机制；可配置策略 |
+| 规范依据与边界 | OCP v0.7.0 §4.4 规定 Base Die 管理 NAND 命令、响应和读写擦除状态。§5.4.1(1–3,5) 要求从 Host 视角在 Page 0 写入时内部自动擦除、按整页写至 Core Die 后才成功响应。§5.3.1 的读保序与合法命中条件保持不变。 |
+| 关联要求／条目 | [R01](#adr-loop-r01)、[R07b](#adr-loop-r07b)、[R07c](#adr-loop-r07c)。首个合法片段开启 Block 时登记擦除，组装超时保留已触发的准备工作，沿用项目解释。 |
+| 选择理由 | 隔离单条命令延迟、同通路不同 Bank 排队和读数据传输。独立的内部 Erase 沿用自动触发路径，不增加 Host 请求、credit、Pending 条目或独立响应。 |
+| 模型假设／参数依据 | 每次实际 Sense、Program、Erase 对应一条抽象命令。默认 ideal，另有 fixed_delay 和 shared_link。拓扑沿用物理 Die 路由。默认 separate 下命令与读数据分别仲裁，内部命令之间沿用 NAND 策略。忙链路上的候选保留原就绪轮次，线路释放后重新检查资格和命中。 |
+| 资源与时间边界 | 授权时锁定 Bank 和映射，读预订 Raw 容量，写固定 Block 顺序。序列化完成即可再次发命令。命令到达后 Program 还需等待已配置的写数据传输，早选槽读若被在途期间的命中钉住全部槽位，等待 CacheSpace 后重试，期间释放命令线路。实际 Sense 开始时取样并执行 sense_start 选槽。ProgramQueued 到介质开始时才转 Programming。 |
+| 实现位置 | [调度](../src/runtime/device_driver.cpp)、[命令传输](../src/runtime/core_command_link.cpp)、[参数](parameters.md#内部命令通路)、[统计](statistics_event_stream.md#内部命令事件) |
+| 验证测试与覆盖 | [command_parallel、command_auto_erase、command_mixed、command_pin、command_overlap、command_independent](../tests/device.cpp)，配置往返与非法组合，统计关联及排空。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 线路独立性、编码、占用与传播时长无直接规范数值依据。未拆分地址、确认、状态查询或 Data-Out 命令。写载荷另见 [R07m](#adr-loop-r07m)。可选 TSV 分组见 [R07f](#adr-loop-r07f)。 |
+
+<a id="adr-loop-r07e"></a>
+#### ADR-LOOP-R07e｜Core Die Channel 命令与读数据共线及类间仲裁
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 无直接规定。共用序列化资源是研究假设，授权仍受读写语义约束。 |
+| 条目性质 | 模型假设；可配置策略 |
+| 规范依据与边界 | OCP v0.7.0 §4.3、§4.4 描述堆叠互连与 Base Die 对 NAND 命令和数据传输的管理，§4.6 的拓扑示例未规定两类业务是否共线。Host 侧 UCIe 双工能力不能确定内部实现。 |
+| 关联要求／条目 | §5.3.1–2 的读顺序与合法命中、§5.4.1 的自动擦除及写完成边界沿用 [R07d](#adr-loop-r07d)。不增加 Host 命令。 |
+| 选择理由 | 保留默认独立线路。共线模型用于隔离长页传输推迟短命令、短命令推迟页回传的影响。 |
+| 模型假设／参数依据 | 每个 (Host Channel, Core Die Channel) 单独仲裁。只比较当次 Device 调度已可见的合法命令和已就绪的读页，同 Tick 后续因果轮的工作不追溯改选。类间可选命令优先、数据优先或按实际授权轮转。类内沿用原 NAND 策略和数据调度器。 |
+| 资源与时间边界 | 正占线命令和整页数据互斥，序列化结束当拍可以换类，传播、介质和填充不占线。零占用命令绕过线路，不改变轮转。未获选的命令不预占 Bank，重新检查命中与依赖。 |
+| 实现位置 | [仲裁器](../src/runtime/core_link_arbiter.cpp)、[参数](parameters.md#内部命令通路)、[统计](statistics_event_stream.md#共享线路授权) |
+| 验证测试与覆盖 | [shared_arbitration、shared_isolation、shared_interrupted](../tests/device.cpp) 验证同拍竞争、非抢占、跨路由并行、等待分解和排空，另测配置往返和统计输出。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 严格优先策略在持续竞争下可能使另一类长期等待。暂不模拟换向开销和页内抢占。数据类可包含 [Program 载荷](#adr-loop-r07m)。TSV 共线范围由 [R07f](#adr-loop-r07f) 决定。 |
+
+<a id="adr-loop-r07f"></a>
+#### ADR-LOOP-R07f｜TSV 分组与跨 Core Die Channel 仲裁
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 无直接规定。这里分类的是物理共享范围、有效速率及分层仲裁选择。 |
+| 条目性质 | 模型假设；可配置策略 |
+| 规范依据与边界 | OCP v0.7.0 §4.3–4.5 明确 Base Die 通过 TSV 与 NAND Die 通信、Host Channel 访问独立存储集合以及 Base Die Controller 调度内部传输。Figure 1 的公共 TSV Repair 属于修复管理。§4.6 Figure 4 给出每 Host Channel 两个 Core Die Channel 的示例，未据此规定 TSV 组数、仲裁和带宽。 |
+| 关联要求／条目 | 沿用 [R07b](#adr-loop-r07b)、[R07d](#adr-loop-r07d) 和 [R07e](#adr-loop-r07e)。读保序、合法命中、自动擦除和 Program 完成条件不变。 |
+| 选择理由 | 同一物理传输只计一次序列化。保留每条 Core Die Channel 的队列和 Bank 轮转，在地址、容量和页归属不变时单独改变物理资源竞争。 |
+| 模型假设／参数依据 | 默认 embedded。grouped 按 (Host Channel, TSV Group) 分组，data_only 汇聚读数据，command_and_data 同时汇聚正占线命令。separate 各类独立，shared 共线。共享时先选类，再在该类选来源，最后沿用原类内策略。FCFS 按来源最早连续就绪时刻，平局取低编号；RR 按组、按类独立轮转，只在实际授权时更新。 |
+| 资源与时间边界 | 授权前保持候选资格检查。整页等待期间结果仍由 Bank 或有限 Raw Buffer 持有。序列化结束当拍释放物理线路，重新检查组内待选工作。命令和页传输的流水尾、介质、填充不占 TSV。逻辑与物理事件是同一次授权的两个观察角度。 |
+| 实现位置 | [分组拓扑](../src/architecture/topology_configuration.cpp)、[仲裁](../src/runtime/tsv.cpp)、[配置](parameters.md#tsv-分组)、[统计](statistics_event_stream.md#tsv-授权) |
+| 验证测试与覆盖 | [tsv_data、tsv_identity、tsv_commands、tsv_backpressure、tsv_partial](../tests/device.cpp) 覆盖分组、同拍、两种来源策略、跨类互斥、隔离、Raw 容量、排空和一一映射兼容。另测配置往返与事件导出。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 没有跨 Host Channel 共用、动态带宽均分、额外 TSV 串行级、方向切换开销或故障降级。共享写数据见 [R07m](#adr-loop-r07m)。未校准实际器件。 |
+
+<a id="adr-loop-r07g"></a>
+#### ADR-LOOP-R07g｜Base Die 读 ECC 解码时序与引擎共享
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 受规范约束，机制未指定。 |
+| 条目性质 | 模型假设；可配置策略 |
+| 规范依据与边界 | OCP v0.7.0 §4.4 将 ECC 编解码列为 Base Die 职责。§5.5 Table 12、§11.5.1 定义相关读响应。共享范围、资源数、处理粒度、时延、启动间隔及调度无直接规范数值或唯一实现依据。 |
+| 关联要求／条目 | [R07b](#adr-loop-r07b)、[R07c](#adr-loop-r07c)、[R07f](#adr-loop-r07f)。沿用页可见性、旧页保护和响应保序。 |
+| 选择理由 | 分开测量解码关键路径与共享排队。保持已有 Raw 容量，避免通过下游无界页缓冲消除背压。 |
+| 模型假设／参数依据 | 每次物理读传输整页后解码一次。默认 ideal 直接旁路，fixed_delay 独立延迟，engine_pool 按 Host Channel、其内 Core Die Channel 或 TSV 组共享。FCFS 按就绪时间及 ticket，同因果轮次收集完成后授权。RR 按物理 Die/Bank 循环，同 Bank 内 FIFO。多引擎按低编号依次授权。 |
+| 资源与时间边界 | 线路序列化和传播结束后才可排队，ECC 不占线路。引擎从启动起每 II 可再接一页，L 后该页完成，0 < II ≤ L。解码完成触发 data-ready。Bank 或 Raw 条目仍按原有规则保留至交接或填充完成。默认不设独立解码页缓冲，独立模式见 [R07h](#adr-loop-r07h)。Cache 命中、Pending 转发和介质前终结的请求绕过此阶段。 |
+| 实现位置 | [解码](../src/runtime/ecc.cpp)、[参数](parameters.md#读-ecc-解码)、[统计](statistics_event_stream.md#读-ecc-解码) |
+| 验证测试与覆盖 | [ecc_modes、ecc_pool、ecc_sharing、ecc_order、ecc_tsv](../tests/device.cpp) 验证同页合并、延迟、不同共享域、流水重叠、两种策略、Raw 背压和排空。[配置往返](../tests/configuration.cpp) 与 [ecc_stages](../tests/statistics.cpp) 检查字段和导出。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 故障与重试见 [R07i](#adr-loop-r07i)。未加入写编码和冗余字节，参数未校准。 |
+
+<a id="adr-loop-r07h"></a>
+
+#### ADR-LOOP-R07h｜ECC 页缓冲、传输背压与 Bank 移交
+
+| 字段 | 记录 |
+|---|---|
+| 规范关系 | 无直接规定（内部缓冲机制）。 |
+| 条目性质 | 模型假设；可配置策略 |
+| 规范依据与边界 | OCP v0.7.0 §4.4 给出 Base Die 的 ECC 职责。§4.5 的 Host 内存池和 §5.3.1 的 Bank Cache 与此处缓冲用途不同。规范未给出该独立缓冲的容量、共享范围或预订时机。§5.3.1(5–6) 对同 Bank 读和 Sense 保序的要求仍适用。把整页交接视作 Bank 可复用边界属于规范未明确边界下的项目解释，不能由 ECC 职责直接推出。 |
+| 关联要求／条目 | [R07b](#adr-loop-r07b)、[R07f](#adr-loop-r07f)、[R07g](#adr-loop-r07g)。保持同页合并、原有 Sense 资格检查、AXI 保序、地址租约及覆盖保护。 |
+| 选择理由 | 将解码吞吐、页暂存和 Bank 占用分开。整页传输不可抢占，授权前检查接收空间可避免在传输结束时引入隐含队列。 |
+| 模型假设／参数依据 | coupled 复用原路径。dedicated 以 4 KiB 页计费，unlimited 用作无容量限制对照。每 Host Channel 内按 Host、Core Die Channel 或 TSV 组划分，独立于引擎池。页缓冲不能直接响应 Cache Hit。 |
+| 资源与时间边界 | 传输授权同时预订，传播结束整页到达后归还 Raw。Bank 可在移交 Raw、移交 ECC 或完成填充时释放。解码后等可写槽仍占缓冲，实际填充开始或完成才归还。提前释放 Bank 不结束填充票据，同 Bank 写擦仍须等待。 |
+| 仲裁与唤醒 | 满池时从线路和 TSV 候选中排除对应数据，保留原就绪时间，仅实际授权推进轮转。满转非满触发重选。不同独立线路同拍竞争同池按确定性事件次序逐笔检查余量。 |
+| 实现位置 | [页缓冲](../src/runtime/ecc_buffer.cpp)、[线路](../src/runtime/core_data_link.cpp)、[读通路](../src/runtime/read_pipeline.cpp)、[参数](parameters.md#ecc-独立缓冲)、[统计](statistics_event_stream.md#ecc-独立缓冲) |
+| 验证测试与覆盖 | [ecc_buffer_capacity、ecc_buffer_handoff、ecc_buffer_wires、ecc_buffer_pinned](../tests/device.cpp) 检查容量、同页、移交、跨线路唤醒、等槽及隔离。[参数校验](../tests/configuration.cpp)、[事件导出](../tests/statistics.cpp) 覆盖往返及计时。 |
+| 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
+| 已知限制 | 暂限共享数据线和有时延的读 ECC。未校准容量，未提供跨独立线路的池级公平保证。[备选方案](design_alternatives.md) 单独记录。 |
+
+<a id="adr-loop-r07i"></a>
+
+#### ADR-LOOP-R07i｜读 ECC 结果、重试与刷新通知
+
+| 项目 | 决策 |
+|---|---|
+| 关系 | 受规范约束，机制未指定。下列状态语义属直接规定，故障分布、内部资源占用和预算耗尽处理均无直接规定。 |
+| 规范依据 | OCP HBF v0.7.0 §5.3.1(9)、§5.3.2、§5.5 Table 12、§11.5.1.4–6。Base Die 可内部重试，也可请求 Host 重发。Table 8 的产品相关字段在模型内以三位重试阶段表示。 |
+| 4C-1 结果来源 | 默认关闭。对有内容的物理页按每次 Sense 确定一次结果，解码结束生效。Cache 命中、Pending 转发和原有未写页错误不抽样。脚本与确定性随机输入见[参数](parameters.md#读-ecc-错误与重试)。 |
+| 4C-2 数据与资源 | 0x5 为经纠正的有效数据，正常填充并核对 Token，建议尽快刷新。0x4 数据无效，需要刷新。两者 info=1 表示读取次数越限，2 表示块健康原因。失败或需重试时取消本次填充，归还仍持有的 Bank、Raw、ECC 额度，撤销未提交的槽位预订。仍开放的旧页保留，已失效的旧页不恢复。等待同页的其他读重新检查。 |
+| 4C-3 Device 内部重试 | 保留原命令、Credit、读依赖和映射租约。准备期阻止同 Bank 后续新 miss，不抢占已发射操作。同 Bank 已到期重试按原接受序选出一笔，再参与正常授权。每次重做命令、Sense、传输和解码，独立 ticket，不重新累积。预算耗尽按块健康失败返回 0x4/info2，这是项目选择。 |
+| 4C-4 Host 重发 | 仅 Host 管理模式向外返回 0x6，数据无效。将 RUSER[8:6] 指示的阶段复制到下一次 ARUSER[8:6]。原尝试正常交付并归还 Credit，同一逻辑片段以新命令重新参与发送和读处理，可命中 Cache。保留原提示、组与期望内容，保序边界为命令，重发不追溯改变已发命令。预算耗尽以 `ReadRetryExhausted` 结束逻辑读。 |
+| 4D 边界 | Host 每收到一次 0x4/0x5 记录一次通知，可在加载或启动前注册 `HostDriver::set_refresh_handler`。同 Tick 后续事件传递时间、Global 与命令标识、逻辑块及页、可选期望内容、状态和原因。§5.4.1(5)、§5.7 的 Page 0 Auto-Erase 负责准备擦除，完整刷新仍需可靠内容和按序重写。[R07k](#adr-loop-r07k) 可选执行整块刷新；CSR 轮询仍未接入。 |
+| 实现位置 | [注入](../src/runtime/ecc_fault.cpp)、[解码失败](../src/runtime/read_retry.cpp)、[仲裁](../src/runtime/device_driver.cpp)、[Host](../src/host/host_driver.cpp)、[统计](statistics_event_stream.md#读-ecc-结果与重试) |
+| 验证测试与覆盖 | [Device](../tests/device.cpp) 检查缓冲、旧页与同页等待；[Host](../tests/host.cpp) 检查阶段 0→5→2、预算、增量输入、通知与内容校验；[配置](../tests/configuration.cpp) 检查往返与非法组合。V1。 |
+| 已知限制 | 整页符号结果，未校准误码率、读参考电压或纠错强度。[备选方案](design_alternatives.md) |
+
+<a id="adr-loop-sense-var"></a>
+#### ADR-LOOP-SENSE-VAR｜Sense 时延变异（5D）
+
+| 关系 | 边界 |
+|---|---|
+| 受规范约束，机制未指定 | 延续 §5.3.1 的同 Bank Sense 保序及读响应约束。调度器仍按原规则检查资格。服务完成时刻改变后，后续候选、命中与交付顺序可随之变化。 |
+| 无直接规定 | 分布、中心、半宽、种子、样本相关性均为敏感性实验输入，未用产品数据校准。 |
+
+[时延入口](parameters.md)沿用 `execution.media_timing.sense_ps`。默认 fixed 和零半宽 uniform 都直接使用该值。[start_sense](../src/runtime/read_pipeline.cpp) 在命令到达、槽位条件满足、实际开始 Sense 时采样一次，按 ps 安排 Completion。该时长不再对齐 Base Die 时钟。命令、Raw、数据传输、ECC、Cache Fill 和 Bank 下游滞留继续分别计时。Program 和 Erase 保持原值。
+
+非零半宽下，使用独立域的 SplitMix64 混合种子、Channel、Die、Bank、物理 Block、Page 和序号，采用拒绝采样映射到整数闭区间。`per_page` 序号固定为 0，重写、驱逐后重读及重试共享同一物理页的时延。重映射后按新物理页取值。`per_operation` 对每个实际访问过的物理页保留一个计数器，从 1 开始。Device 内部重试与 Host 重发都按实际发生的 Sense 计次。命中、同页合并、候选重检和等待槽位不计次。计数随 Device 生命周期保留，跨暂停和预载。其他页的访问次序不改变本页第 n 次样本。改变布局或访问次数时应按物理页及序号核对样本。
+
+统计见[事件接口](statistics_event_stream.md#sense-variation)。回归覆盖 `sense_variation`、配置 `timing` 和 Host `ecc_retry`。
+
+<a id="adr-loop-clk"></a>
+#### ADR-LOOP-CLK｜Base Die 时钟边界与 Channel 初相位（5A、5B、5C 子集）
+
+| 关系 | 边界 |
+|---|---|
+| 直接规定 | [OCP HBF v0.7.0](https://www.opencompute.org/documents/ocp-hbf-architecture-specification-v0-7-0-final-pdf) §4、§4.3 允许独立计时的 Host Channel 不同步。§5.3.2 描述 Regular 累积与 Batch 绕过 Timer。§5.9.2.15 定义产品 Timer 值和分辨率。 |
+| 受规范约束，机制未指定 | RX 持有至正式接受，接受后分配 Credit，保留同组顺序、窗口成员、Batch 和数量触发规则。NAND 在有效沿重新检查资格，再由原调度器和共享链路决定获胜者。 |
+| 规范歧义或未明确边界下的项目解释 | 同一因果轮内，读 Timer 与正式接受重合时可先采样再关窗或先关窗。之后的因果轮不追加入已释放批次。 |
+| 无直接规定 | §5.1.2 的 AXI 频率、§7.2 的参考时钟不能确定内部时钟。周期、相位、网格取整、读 Timer 量化及其与寄存器的对应均为模型选择。 |
+
+**5A。** [ClockDomain](../include/hbf_eventlab/infrastructure/clock_domain.hpp) 保留 1 ps Tick，以全局零点为基准取不早于目标时刻的最小有效沿。严格下一沿另有接口。检查加法溢出。默认 ideal 使用旧事件次序。GPU 侧可独立选择按绝对周期编号向上取整的发射网格，保持 Accel-Sim 外部时间采样与 advance_open 端点语义。
+
+**5B。** [DeviceDriver](../src/runtime/device_driver.cpp) 在有输入或 NAND 候选时每个 Channel 合并预约一次边界唤醒。RX 空间在等待时保持占用，资格失效可取消实际发射。非沿时命令退出本次链路竞选，数据仍可推进。已开始的传输、介质服务、重试、ECC、SRAM 和响应不逐级取整。资源阻塞继续依赖通知，有限输入排空不依赖周期性心跳。严格优先仲裁在无限流下仍可能饥饿。
+
+读窗口先把配置时长向上量化，再加首笔成员接受时刻，最后按需对齐绝对到期时刻。窗口身份、有效唤醒时刻及取消机制共同防止旧 Timer 释放新批次。每轮正常事件依次为 Completion、Arrival、Sample、Release。时钟模式的泵在 Sample 处理输入；timer_first 在 Arrival 关窗，arrival_first 在 Release 关窗。若本拍仍有到期 Timer，等其回调后重查 NAND。所有正常轮次结束后才冻结写组装 Deadline。
+
+**5C。** 所有 Channel 共用周期。独立模式由 seed 和 Channel 编号确定固定相位，不消耗错误注入随机序列。预载、Kernel 切换和暂停不会重置相位。比较布局时应记录预载结束及首个 INGRESS 的绝对时刻。
+
+**验证。** 见 [Device 定向测试](../tests/device.cpp) clock_edges、clock_pressure，[统计测试](../tests/statistics.cpp) clock_boundaries 和 [GPU 周期测试](../integrations/simulated_gpu/tests/gpu_incremental.cpp)。[配置](parameters.md#base-die-clock) 与 [备选方案](design_alternatives.md)。
+
+<a id="adr-loop-r07m"></a>
+#### ADR-LOOP-R07m｜Program 数据传输（4H-1 至 4H-3）
+
+| 关系 | 边界 |
+|---|---|
+| 直接规定 | [OCP HBF v0.7.0](https://www.opencompute.org/documents/ocp-hbf-architecture-specification-v0-7-0-final-pdf) §4.4 p.19 由 Base Die 管理双向数据移动。§5.4.1 pp.58–59 要求完整组装 4 KiB 后向 Core Die 写入，写完成后响应，保留 Page 0 自动擦除和组装期限。§5.4.3 规定同址读写顺序和 Pending 读。 |
+| 直接推导 | 每个完整 DLU 对应 64 个 64 B 片段。只计有效载荷时，实际传输的 Program 页数乘 4096 得到线路交付字节数。 |
+| 受规范约束，机制未指定 | 先传 Program 命令再发送该页，整页到达后启动编程。引用原 DLU generation、映射租约和符号内容。读写共享非抢占数据通路，复用既有路由和仲裁。 |
+| 无直接规定 | 有效带宽、传播延迟、命令与数据是否共线、方向切换为零和写编码零时延均为模型假设。Host UCIe 的双工性质不决定内部接线。 |
+
+**4H-1 状态边界。** [写路径](../src/runtime/write_path.cpp)预定 Block 顺序和 Bank 后保持 ProgramQueued，计入 Pending。命令到达触发[写数据阶段](../src/runtime/program_data.cpp)。默认 ideal 直接启动，无额外事件。fixed_delay 仅推迟到达。等候期间保持原 Pending 转发，已收齐的页不再参与组装超时。整页到达才进入 Programming，结果仍由编程完成决定。内部数据不申请新 Host 命令、响应或 Credit。Auto-Erase 无页载荷，故障前已传输的页、实际重放页和刷新重写页各按一次物理传输计费。
+
+**4H-2 通路。** shared_link 复用 [R07b](#adr-loop-r07b)、[R07e](#adr-loop-r07e) 和 [R07f](#adr-loop-r07f)。同一授权只序列化一次，完成即释放线路，额外流水尾可与下一笔传输重叠。共线时命令与数据按既有类别仲裁，读写同属数据，按已有来源选择和 FCFS 或 Bank RR 选页。分离时仅命令独立。换向无需等待，不增加内部页副本或额外 TSV 延迟。
+
+**4H-3 前进性。** [ECC 满池](../src/runtime/ecc_buffer.cpp)只暂停读页。逻辑通道、TSV 组和共线仲裁均从有资格的操作中选择，已暂停的读页保留原 FCFS 位置，写不占解码缓冲。释放池时只恢复读，并从读等线时间扣除满池期间重叠的写占用。延续既有严格类别优先在无限输入下可能饥饿的限制。
+
+**验证。** [Device 测试](../tests/device.cpp)覆盖单页、并行与共线、双向等待、满池绕行、失败重放。[Host 刷新](../tests/host.cpp)、[配置](../tests/configuration.cpp)与[统计](../tests/statistics.cpp)验证实际重写量、配置往返及流式导出。参见[参数](parameters.md#program-数据传输)、[统计](statistics_event_stream.md#program-数据事件)及[备选方案](design_alternatives.md)。
+
+<a id="adr-loop-r07l"></a>
+#### ADR-LOOP-R07l｜Bank Cache SRAM 访问资源（4E-1 至 4E-5）
+
+| 关系 | 边界 |
+|---|---|
+| 直接规定 | OCP HBF v0.7.0 §5.3.1(1,4–8) pp.56–57 规定 64 B 读粒度、保序、合法命中立即服务和每 Bank 两个 Cache Buffer。p.70 NCBB 给出 Base Die 每缓冲 4 KiB。§11.3 的可选 Scratchpad 是另外的存储。 |
+| 直接推导 | 一个完整 4 KiB 页包含 64 个 64 B 片段。逻辑请求粒度不决定内部传输宽度。 |
+| 受规范约束，机制未指定 | 每 Bank 独立管理槽位。物理端口可以按 Bank、Die、Core Die Channel 或 Host Channel 共享，不迁移页面。命中通过既有依赖检查后立即锁定数据、移出读累积并申请端口。保持原响应保序与 Credit 归还边界。 |
+| 规范歧义或未明确边界下的项目解释 | 将立即服务解释为不人为累积、物理忙时可排队。共享端口下的 Fill 优先及混合授权是探索性策略，不能据此认定符合 §5.3.1(8)。参考对照可用独立读写端口。 |
+| 无直接规定 | SRAM 介质假设、资源分组、带宽与端口数、固定延迟、仲裁、分段、读回路径、防饥饿阈值及暂存组织均为可配置模型选择。 |
+
+**4E-1/2 端口与命中。** 默认 ideal 走原事件路径。有限模式的非抢占授权按每端口字节率向上取整到 ps。占用结束即释放端口，额外延迟与 Egress 等待不占线。保留读引用到出口交接，失效不修改已经锁定的数据。排队仅持有已有请求和填充票据，不额外复制或接纳整页。
+
+**4E-3 填充。** 早选槽时 data_ready 在解码后关闭旧页。fill_start 在首次仲裁选中时关闭旧页。若旧引用尚未释放，撤出写队列并订阅 CacheSpace，不能占着读者依赖的端口。晚选槽使用 allocation 时在数据就绪后尝试选槽，使用 fill_start 时等到首次获选才尝试。实际第一段开始才触发 FillStart。按配置在此时将页交接给有槽位约束的填充状态，或持有 ECC Buffer 到 FillComplete。分段间隙仍保护目标槽，不改变 Bank 的三种释放边界。
+
+**4E-4 仲裁。** 同方向 FIFO，段末未写完则重新排队。同 Tick FCFS 按入队序；RR 按授权轮转。优先级模式在持续竞争时限制连续获胜次数。不存在等待槽位期间占用端口或等待出口期间占用端口的循环。只在请求入队或端口释放时触发仲裁。
+
+**4E-5 返回。** 新页在完整写入及固定尾延迟结束后才可命中。forward 在此时完成触发读；readback 保留触发读的数据引用和物理租约，另付一次 64 B 读和访问延迟，不增加逻辑命中或外部请求。CECC 仍交付有效数据及原状态。有限模式下未写页、失败和重试不写入无效页。失效不复活标签，已开始的分段继续计费。
+
+[实现](../src/runtime/sram_pipeline.cpp) · [参数](parameters.md#bank-cache-sram) · [设备验证](../tests/device.cpp) · [统计验证](../tests/statistics.cpp) · [备选设计](design_alternatives.md#bank-cache-sram)
+
+<a id="adr-loop-r07k"></a>
+#### ADR-LOOP-R07k｜Host 状态触发的整块刷新（4D-1 至 4D-4）
+
+| 关系 | 依据与处理 |
+|---|---|
+| 直接规定 | §5.5 Table 12、§11.5.1.4–6 区分数据有效性和 Host 行为。0x5 正常核验，0x4 原读失败，0x6 走原重试。§5.7 给出从 Page 0 到末页的重写序列，建议合并同块刷新中的重复请求，并单独处理刷新写失败。§5.4.1(5) 由 Page 0 触发设备内部擦除。 |
+| 直接推导 | 每块重写 pages_per_block 个 DLU，每页 64 个 64 B 片段。按原 Global 地址重新拆分和校验，跨条带不能假设页在 Global 上相邻。 |
+| 受规范约束，机制未指定 | §11.5 允许维护期或在线调度。Host 按逻辑块和内容身份合并排队及活动告警，UECC 可升级 CECC，仲裁按首个可启动的通知顺序。支持立即、等待 Die 空闲、前台结束后三种策略。抢到执行权前核对版本，全块已成功写入且有可信副本才允许擦除。 |
+| 规范歧义或未明确边界下的项目解释 | §11.5 限制刷新与同 Die 读同时发射。这里按 Channel 与 Die 建立读栅栏，先阻止新读，再等既有读响应交付，保持至全部刷新写响应完成或失败排空。此保守范围跨整个块，其他 Die 可独立推进。目标块阻止并发新版本写，其他块普通写仍按资源竞争。 |
+| 无直接规定 | 维护并发上限、最大策略推迟时间、同步符号镜像、脚本故障持续方式为实验参数。未校准镜像传输开销。 |
+
+**4D-1 任务与原请求。** 原通知回调与管理器并存，任务不制造前台 Global。按写入移交记录当前内容，区分未来仅注册的新版本与已开始覆盖的版本。缺少期望身份时取读移交时的 Host 内容记录。覆盖后丢弃过期任务。工作负载依赖原请求的结果，不依赖后台维护的完成。
+
+**4D-2 数据安全。** 仅处理本 Host 有完整成功覆盖的版本。先锁定保留副本，缺失时可由 set_refresh_source 提供独立完整镜像，逐片核验映射、偏移和 Token 并快照。缺失或校验失败以 unavailable 结束，禁止擦除。维护复用内部 replay Unit，每次只准备一页，独立于前台驻留预算。原有 MOCS、Pending、链路、写顺序和物理租约继续生效。
+
+**4D-3 生命周期。** 读栅栏占用一个维护名额。只在状态改变或策略期限到达时推进。期限不绕过备份、并发限制、读排空或既有恢复。HostActivity 包括待执行任务，已完成的 Global 不重复通知。前台完成和维护排空分别计时。增量模式的 deferred 以当前已登记前台工作耗尽为边界。
+
+**4D-4 错误。** 复用 RecoveryManager 和 make_replay。首次维护写不消耗故障恢复预算。Program Failure 后继续保持整块终点和可信副本，按原规则排空并从 Page 0 重启。预算耗尽记录 failed，历史成功保持，运行整体报告不成功。缺副本与真正的写失败分开计数。普通失败恢复仍只重放所需前缀。0x4 不自动补发原始读。
+
+[实现](../src/host/refresh_manager.cpp) · [写恢复](../src/host/host_driver.cpp) · [验证](../tests/host.cpp) · [后续选择](design_alternatives.md#4c-后续与-4d-刷新)
+
+<a id="adr-loop-r07j"></a>
+
+#### ADR-LOOP-R07j｜Host 重试期间的同页等待保护（4C-5）
+
+| 项目 | 决策 |
+|---|---|
+| 关系 | 受规范约束，机制未指定。OCP HBF v0.7.0 §5.3.1(5–9)、§5.4.3、§5.5 Table 12、§11.5.1.6 约束命令顺序、缓存服务和 Host 重发。没有直接规定保护表或等待时限。 |
+| 目的 | 一次物理页解码失败后，在 Host 返回下一阶段前抑制同页普通 miss 重复尝试。只保存控制状态，不保存失败数据，不复制其他命令的阶段。 |
+| 启用范围 | 默认 `none`。实验选项 `bounded_wait` 限 Host 管理和 ready_round。独立读解码要求 Host 重发时，按物理 Channel、Die、Bank、Block、Page 建表，记录错误票据、原偏移、预期阶段与有限期限。0x6 交付、重发、Credit 和 Token 校验沿用 [R07i](#adr-loop-r07i)。 |
+| 顺序解释 | 将保护视为发射前依赖，属于规范未明确边界下的项目解释。先查合法性、保序及 Cache，再暂停无组、阶段 0 的同页 miss。暂停者退出物理就绪竞争，prior_sense 同步排除，重新就绪再分轮。不能据此推断接受序 FIFO 也可重排。已发 Sense 不被抢占。 |
+| 交接 | 任一合法同页读实际获得介质授权并建立在途填充后，撤销保护定时器。相同偏移且阶段匹配记 handoff，其他合法授权记 bypass。原有 Bank 互斥或在途页检查接管至填充完成或失败。若再次要求重试，可开启新一轮。handoff 既不证明父子命令身份，也不保证成功。 |
+| 前进性 | 同组读不建表、不受保护阻塞，仍执行组头检查。接收重发时若 Credit 满，或新接受读使全通道 Credit 均由受保护候选占有，保守撤销该通道全部保护。未重发、入口背压及其他依赖由有限超时兜底。超时只恢复正常调度，绝不合成成功或强制取消命令。 |
+| 生命周期 | 擦除和编程完成时清除相关物理块记录，整表缓存失效及映射交换时保守清除全部。保护不另持映射租约，原读命令各自保持依赖。超时从解码失败起计，原命令已结束但未重发时，仍可能有清理事件晚于最后响应。 |
+| 实现与验证 | [保护表](../src/runtime/page_protection.cpp)、[仲裁](../src/runtime/device_driver.cpp)、[参数](parameters.md#同页等待保护)、[统计](statistics_event_stream.md#同页等待保护)。[Host 测试](../tests/host.cpp) 覆盖 0→5→2、同组及入口饱和，[Device 测试](../tests/device.cpp) 覆盖无重发、Credit、异页及覆盖写。V1。 |
+| 已知限制 | 整页结果、无限表容量、无元数据访问代价。50 µs 仅为实验默认时限。未给出混合负载的全局无死锁证明，未实现页级阶段共享。[备选](design_alternatives.md) |
 
 <a id="adr-loop-r08"></a>
 
@@ -2288,7 +2550,7 @@
 | 实现位置（函数／成员） | [Tick WindowDispatchPolicy::deadline](../src/policies/read_dispatch.cpp#L6)；[ReadDispatchWindow::flush_due(ReadWindowWakeup](../src/policies/read_dispatch.cpp#L45)；[void DeviceDriver::update_timer](../src/runtime/device_driver.cpp#L207) |
 | 验证测试与覆盖 | 成员删除/旧timer、尾Regular定时释放和数量触发。<br>[生命周期：window_membership](../CMakeLists.txt#L175)；[Device：window_batch_timer](../CMakeLists.txt#L157)；[Device：window_threshold](../CMakeLists.txt#L157) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
-| 已知限制 | 窗口timer属于正常Arrival事件，不使用组装Deadline批次。 |
+| 已知限制 | 读 Timer 属于正常事件。默认用 Arrival，时钟模式按 [CLK](#adr-loop-clk) 选择 Arrival 或 Release，均不使用写组装 Deadline。 |
 
 ### 事务级链路、双向缓冲与响应交付
 
@@ -2742,7 +3004,7 @@
 | 实现位置（函数／成员） | [void HostDriver::abort_version](../src/host/host_driver.cpp)；[void HostDriver::finish_work](../src/host/host_driver.cpp)；[void HostDriver::advance()](../src/host/host_driver.cpp) |
 | 验证测试与覆盖 | 缺数据/持续失败有限终止，同块新内容取消，历史成功不回写失败。<br>[Host：missing_retention](../CMakeLists.txt#L149)；[Host：persistent_failure](../CMakeLists.txt#L149)；[Host：abort_new_content](../CMakeLists.txt#L149)；[Host：prior_success_retained](../CMakeLists.txt#L149) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
-| 已知限制 | 无自动refresh/数据生成补洞；已接受旧操作不能只从Host删除。 |
+| 已知限制 | 普通恢复不会生成数据补洞；已接受旧操作不能只从Host删除。 |
 
 <a id="adr-loop-h18"></a>
 
@@ -2760,7 +3022,7 @@
 | 实现位置（函数／成员） | [bool HostDriver::dependencies_ready](../src/host/host_driver.cpp)；[const auto& rr=std::get<ReadResponse>](../src/host/host_driver.cpp) |
 | 验证测试与覆盖 | 恢复中普通读、第二遍排空时的读、依赖恢复成功的读。<br>[Host：read_during_recovery](../CMakeLists.txt#L149)；[Host：late_read_second_pass](../CMakeLists.txt#L149)；[Host：recovery_once](../CMakeLists.txt#L149) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
-| 已知限制 | 自动read retry尚未策略化；有序Pending组合仍单独报能力限制。 |
+| 已知限制 | 读重试见 [R07i](#adr-loop-r07i)；有序Pending组合仍单独报能力限制。 |
 
 <a id="adr-loop-h19"></a>
 
@@ -3052,7 +3314,7 @@
 | 实现位置（函数／成员） | [std::vector<GlobalRequest> read_workload](../src/adapters/workload_reader.cpp)；[HostDriver::prepare](../src/host/host_input.cpp)；[int main(](../examples/minimal_loop.cpp#L39) |
 | 验证测试与覆盖 | 格式解析/输入拒绝，正常/恢复/持续失败/缺数据的CLI结果与退出码。<br>[Host：parser](../CMakeLists.txt#L149)；[Host：input_validation](../CMakeLists.txt#L149)；[CLI：normal](../CMakeLists.txt#L139)；[CLI：recovery](../CMakeLists.txt#L141)；[CLI：persistent](../CMakeLists.txt#L143)；[CLI：missing](../CMakeLists.txt#L144) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V1。 |
-| 已知限制 | 只支持有限内存加载输入；未实现GPU/HBM、运行时CSR/ADMIN、自动refresh或remap workload。 |
+| 已知限制 | 只支持有限内存加载输入；未实现GPU/HBM、运行时CSR/ADMIN、周期性主动刷新或remap workload。 |
 
 ### 统计口径与观察边界
 
@@ -3162,7 +3424,7 @@
 | 实现位置（函数／成员） | [DeviceDriver::execute_media](../src/runtime/device_driver.cpp)在成功发射与runtime_.release后发出观察；[StatBankOperationStarted/Finished](../include/hbf_eventlab/interfaces/statistics_sink.hpp)；[StatisticsCollector::record / write_bank_json](../src/statistics/media.cpp)及bank_operations_历史；[离线分析](../experiments/capacity/analyze.py)。 |
 | 验证测试与覆盖 | [statistics.cpp](../tests/statistics.cpp)：bank_lifetime、bank_limit、bank_guards、observational；[实验测试](../tests/test_capacity_experiment.py)：区间积分、同Tick合并、限额、独立Bank互斥及原始JSON一致性。 |
 | 实现状态／验证状态 | 已实现；V1。 |
-| 已知限制 | Cache命中不作为NAND sense；不提供Core Channel争用、校准时延或逐拍Bank内部状态。schema 2旧文件可能缺少新增数组，消费者须检查字段存在。采集空间随实际介质操作数增长。 |
+| 已知限制 | Cache命中不作为NAND sense；可按 read_stages 重建共享读争用，未提供校准时延或逐拍 Bank 内部状态。schema 2旧文件可能缺少新增数组，消费者须检查字段存在。采集空间随实际介质操作数增长。 |
 
 <a id="adr-stat-07"></a>
 
@@ -3263,7 +3525,7 @@
 | 规范关系 | 无直接规定 |
 | 条目性质 | 实现机制；模型／输入假设；实现保障 |
 | 分类边界说明 | 配置快照及派生预算用于实验复现；逻辑payload预算不等于模拟器实际内存，也不是规范硬件容量。 |
-| 规范依据／无直接依据说明 | OCP不规定本项目快照格式；Core理想模型及补偿预算沿用已有模型选择。 |
+| 规范依据／无直接依据说明 | OCP不规定本项目快照格式；Core 读通路与补偿预算均从配置解析。 |
 | 关联要求／条目 | [ADR-C07](#adr-c07)；[ADR-LOOP-M02](#adr-loop-m02)；[ADR-STAT-03](#adr-stat-03) |
 | 选择理由 | 防止日志输出固定默认值、参数只被解析却未传入运行组件，或重载时遗漏隐含默认值。 |
 | 模型假设／参数依据 | zone auto和空Core路由在resolve时展开；派生量以注释导出、不可单独覆盖。Pending与每DLU 4096B组装预算耦合；RX／TX总预算和地址容量做溢出检查。输出不覆盖输入文件或另一输出。 |

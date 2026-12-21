@@ -4,7 +4,8 @@
 namespace hbf_eventlab {
 EventId EventQueue::schedule_at(Tick at, EventPhase phase, std::function<void()> callback) {
     if (at < now_ || !callback) throw std::invalid_argument("event must have callback and non-past time");
-    if (phase != EventPhase::Completion && phase != EventPhase::Arrival && phase != EventPhase::Deadline)
+    if (phase != EventPhase::Completion && phase != EventPhase::Arrival && phase != EventPhase::Sample &&
+        phase != EventPhase::Release && phase != EventPhase::Deadline)
         throw std::invalid_argument("unknown event phase");
     std::uint64_t round = 0;
     if (has_executed_ && at == now_) {

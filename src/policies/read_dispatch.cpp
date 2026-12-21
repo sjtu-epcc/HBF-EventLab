@@ -39,14 +39,17 @@ std::vector<DispatchBatch> ReadDispatchWindow::accept(std::optional<CommandId> m
         throw std::logic_error("duplicate read window member");
     last_ = now;
     std::vector<DispatchBatch> out;
-    if (!pending_.empty() && policy_.deadline(view()) < now) out.push_back(take(ReadReleaseReason::Timer,now));
+    if (!pending_.empty() && *next_wakeup() < now) out.push_back(take(ReadReleaseReason::Timer,now));
     if (member) {
         if (pending_.empty()) first_ = now;
         pending_.push_back(*member);
     }
     // CHOSEN v0.7 interpretation (wording/bit-position ambiguity): B closes now.
     // R R B B R -> [R R B] [B], trailing R waits. This cannot override bank/resource legality.
-    if (!pending_.empty() && (hint == ReadHint::Batch || policy_.ready(view(), now)))
+    // Batch, threshold and zero wait remain immediate. The timer event owns
+    // positive expiry, including arrivals between nominal expiry and sampling.
+    if (!pending_.empty() && (hint == ReadHint::Batch ||
+        (policy_.ready(view(), now) && (!grid_ || policy_.release_reason(view(),now)!=ReadReleaseReason::Timer))))
         out.push_back(take(hint==ReadHint::Batch?ReadReleaseReason::Batch:policy_.release_reason(view(),now),now));
     return out;
 }
@@ -68,10 +71,12 @@ std::optional<DispatchBatch> ReadDispatchWindow::flush_due(ReadWindowWakeup toke
 std::optional<DispatchBatch> ReadDispatchWindow::flush_due(Tick now) {
     if (now < last_) throw std::logic_error("read dispatch time moved backwards");
     last_ = now;
-    if (!pending_.empty() && policy_.ready(view(), now)) return take(policy_.release_reason(view(),now),now);
+    if (!pending_.empty() && (!grid_ || !(now < *next_wakeup())) && policy_.ready(view(), now)) return take(policy_.release_reason(view(),now),now);
     return std::nullopt;
 }
 std::optional<Tick> ReadDispatchWindow::next_wakeup() const {
-    return pending_.empty() ? std::nullopt : std::optional<Tick>{policy_.deadline(view())};
+    if(pending_.empty()) return {};
+    const auto due=policy_.deadline(view());
+    return grid_?grid_->at_or_after(due):due;
 }
 } // namespace hbf_eventlab

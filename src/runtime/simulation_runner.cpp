@@ -23,7 +23,9 @@ RunReport SimulationRunner::run(RunLimits limits) {
             const auto next=events_.next_time(); // excludes canceled heap tombstones
             if(!next) {
                 if(host_.activity().drained()&&device_().drained())
-                    return report(RunStatus::Completed,host_.workload_success()?"All logical work succeeded":"Logical failures recorded; transient work drained");
+                    return report(RunStatus::Completed,
+                    (host_.statistics().refresh_failed || host_.statistics().refresh_unavailable)?
+                    "Refresh failed or backup unavailable; transient work drained":host_.workload_success()?"All logical work succeeded":"Logical failures recorded; transient work drained");
                 return report(RunStatus::Stalled,host_.waiting_reason()+"; unfinished work with no live progress event");
             }
             if(limits.max_tick && *limits.max_tick<*next)return report(RunStatus::LimitReached,"Next event exceeds simulated-time limit; state retained");
