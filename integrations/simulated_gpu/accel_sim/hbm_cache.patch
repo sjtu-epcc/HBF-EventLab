@@ -1,0 +1,144 @@
+--- a/src/gpgpu-sim/hbf_system.h
++++ b/src/gpgpu-sim/hbf_system.h
+@@ -103,6 +103,8 @@
+     return location;
+   }
+ 
++  hbf_eventlab_bridge_t *eventlab() const { return m_eventlab; }
++
+  private:
+   hbf_stack_location_t locate(unsigned long long address) const;
+   void restore_address(mem_fetch *request);
+--- a/src/gpgpu-sim/l2cache.h
++++ b/src/gpgpu-sim/l2cache.h
+@@ -126,6 +126,7 @@
+   class memory_sub_partition **m_sub_partition;
+   class dram_t *m_dram;
+   class hbf_system_t *m_hbf_system;
++  bool m_cache_turn = false;
+ 
+   class arbitration_metadata {
+    public:
+--- a/src/gpgpu-sim/l2cache.cc
++++ b/src/gpgpu-sim/l2cache.cc
+@@ -40,6 +40,7 @@
+ #include "../option_parser.h"
+ #include "../statwrapper.h"
+ #include "dram.h"
++#include "hbf_eventlab_bridge.h"
+ #include "gpu-cache.h"
+ #include "gpu-sim.h"
+ #include "histogram.h"
+@@ -245,6 +246,9 @@
+ // partition's completions and attempts one local admission.
+ bool memory_partition_unit::hbf_cycle() {
+   if (!m_hbf_system) return false;
++  // Cache admissions use their own bounded queue. Only physical HBM
++  // operations borrow DRAM credits, so a miss cannot block its own fill.
++  bool cached = m_hbf_system->eventlab() && m_hbf_system->eventlab()->cached();
+ 
+   for (unsigned p = 0;
+        p < m_config->m_n_sub_partition_per_memory_channel; ++p) {
+@@ -262,7 +266,7 @@
+       m_sub_partition[p]->dram_L2_queue_push(mf_return);
+       mf_return->set_status(IN_PARTITION_DRAM_TO_L2_QUEUE,
+                             m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+-      m_arbitration_metadata.return_credit(p);
++      if (!cached) m_arbitration_metadata.return_credit(p);
+     }
+   }
+ 
+@@ -272,7 +276,7 @@
+     int spid = (p + last_issued_partition + 1) %
+                m_config->m_n_sub_partition_per_memory_channel;
+     if (m_sub_partition[spid]->L2_dram_queue_empty() ||
+-        !can_issue_to_dram(spid))
++        (!cached && !can_issue_to_dram(spid)))
+       continue;
+     mem_fetch *mf = m_sub_partition[spid]->L2_dram_queue_top();
+     if (!m_config->is_hbf_addr(mf->get_addr())) continue;
+@@ -284,7 +288,7 @@
+     if (probe.audit) { ++probe.owned; probe.moved = true; }
+     mf->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE,
+                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
+-    m_arbitration_metadata.borrow_credit(spid);
++    if (!cached) m_arbitration_metadata.borrow_credit(spid);
+     return true;
+   }
+   return false;
+@@ -368,6 +372,8 @@
+ }
+ 
+ void memory_partition_unit::dram_cycle() {
++  hbf_eventlab_bridge_t *cache = m_hbf_system ? m_hbf_system->eventlab() : NULL;
++  if (cache && !cache->cached()) cache = NULL;
+   // pop completed memory request from dram and push it to dram-to-L2 queue
+   // of the original sub partition
+   mem_fetch *mf_return = m_dram->return_queue_top();
+@@ -375,7 +381,11 @@
+     unsigned dest_global_spid = mf_return->get_sub_partition_id();
+     int dest_spid = global_sub_partition_id_to_local_id(dest_global_spid);
+     assert(m_sub_partition[dest_spid]->get_id() == dest_global_spid);
+-    if (!m_sub_partition[dest_spid]->dram_L2_queue_full()) {
++    if (cache && cache->finish_hbm(mf_return)) {
++      m_arbitration_metadata.return_credit(dest_spid);
++      m_dram->return_queue_pop();
++      delete mf_return;
++    } else if (!m_sub_partition[dest_spid]->dram_L2_queue_full()) {
+       if (mf_return->get_access_type() == L1_WRBK_ACC) {
+         m_sub_partition[dest_spid]->set_done(mf_return);
+         delete mf_return;
+@@ -397,12 +407,28 @@
+   m_dram->cycle();
+   m_dram->dram_log(SAMPLELOG);
+ 
+-  // mem_fetch *mf = m_sub_partition[spid]->L2_dram_queue_top();
+-  // if( !m_dram->full(mf->is_write()) ) {
+-  // L2->DRAM queue to DRAM latency queue
+-  // Arbitrate among multiple L2 subpartitions
++  // A single shared command admission per partition per DRAM tick.
++  // Alternate contenders on success and reuse the slot if one is blocked.
++  auto try_cache = [&]() {
++    mem_fetch *mf = cache->peek_hbm(m_id);
++    if (!mf || m_dram->full(mf->is_write())) return false;
++    int spid = global_sub_partition_id_to_local_id(mf->get_sub_partition_id());
++    if (!m_arbitration_metadata.has_credits(spid)) return false;
++    cache->take_hbm(m_id);
++    dram_delay_t d;
++    d.req = mf;
++    d.ready_cycle = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle +
++                    m_config->dram_latency;
++    m_dram_latency_queue.push_back(d);
++    mf->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE,
++                   m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
++    m_arbitration_metadata.borrow_credit(spid);
++    m_cache_turn = false;
++    return true;
++  };
++  bool issued = cache && m_cache_turn && try_cache();
+   int last_issued_partition = m_arbitration_metadata.last_borrower();
+-  for (unsigned p = 0; p < m_config->m_n_sub_partition_per_memory_channel;
++  for (unsigned p = 0; !issued && p < m_config->m_n_sub_partition_per_memory_channel;
+        p++) {
+     int spid = (p + last_issued_partition + 1) %
+                m_config->m_n_sub_partition_per_memory_channel;
+@@ -413,6 +439,11 @@
+ 
+       // Skip HBF-addressed requests — handled by hbf_cycle()
+       if (m_config->is_hbf_addr(mf->get_addr())) continue;
++      if (cache) {
++        cache->ordinary_hbm(mf);
++        m_cache_turn = true;
++        issued = true;
++      }
+ 
+       m_sub_partition[spid]->L2_dram_queue_pop();
+       MEMPART_DPRINTF(
+@@ -431,6 +462,7 @@
+   }
+   //}
+ 
++  if (cache && !issued) try_cache();
+   // DRAM latency queue
+   if (!m_dram_latency_queue.empty() &&
+       ((m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle) >=

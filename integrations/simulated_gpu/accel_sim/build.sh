@@ -19,7 +19,8 @@ if [[ ${HBF_BUILD_DEPBAR_FAST:-0} == 1 ]]; then build_bp=1; fi
 if ! git -C "$gpu" apply --reverse --check "$copy_patch" 2>/dev/null &&
    ! git -C "$gpu" apply --reverse --check "$bp_patch" 2>/dev/null; then
     if ! git -C "$gpu" apply --reverse --check "$sm_patch" 2>/dev/null; then
-        if ! git -C "$gpu" apply --reverse --check "$router_patch" 2>/dev/null; then
+        if ! git -C "$gpu" apply --reverse --check "$here/hbm_cache.patch" 2>/dev/null &&
+           ! git -C "$gpu" apply --reverse --check "$router_patch" 2>/dev/null; then
             for patch in "$here/eventlab_backend.patch" "$here/read_observation.patch"; do
                 if ! git -C "$gpu" apply --reverse --check "$patch" 2>/dev/null; then
                     git -C "$gpu" apply "$patch"
@@ -39,7 +40,7 @@ if [[ ${HBF_BUILD_DEPBAR_FAST:-0} == 1 ]] &&
    ! git -C "$gpu" apply --reverse --check "$copy_patch" 2>/dev/null; then
     git -C "$gpu" apply "$copy_patch"
 fi
-for patch in "$here/warp_observation.patch" "$here/cuda13_compat.patch" "$here/arbiter_fastpath.patch"; do
+for patch in "$here/warp_observation.patch" "$here/cuda13_compat.patch" "$here/arbiter_fastpath.patch" "$here/hbm_cache.patch" "$here/hbm_drain.patch"; do
     if ! git -C "$gpu" apply --reverse --check "$patch" 2>/dev/null; then
         git -C "$gpu" apply --check "$patch"
         git -C "$gpu" apply "$patch"

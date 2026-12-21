@@ -1,5 +1,7 @@
 # Simulated GPU integration
 
+For the optional hardware-managed read-only HBM cache, see the [joint replay guide and configuration reference](../../experiments/simulated_gpu/hbm_cache/README.md). The default configuration preserves the original EventLab route. See the [Accel-Sim adapter walkthrough (中文)](implementation.md) for request routing, DRAM arbitration and kernel completion.
+
 The adapter translates GPU sector requests into work for the incremental HBF Host. The same Host, Device, and event queue serve both the C++ tests and the Accel-Sim bridge. The public CMake target is `HBFEventLab::simulated_gpu`.
 
 From the repository root, build the controller and run its tests:

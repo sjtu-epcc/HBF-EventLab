@@ -11,6 +11,12 @@ class hbf_eventlab_bridge_t {
   hbf_eventlab_bridge_t(const memory_config *, gpgpu_sim *);
   ~hbf_eventlab_bridge_t();
   bool full() const;
+  bool cached() const;
+  void kernel_boundary();
+  mem_fetch *peek_hbm(unsigned partition);
+  void take_hbm(unsigned partition);
+  bool finish_hbm(mem_fetch *);
+  void ordinary_hbm(mem_fetch *);
   void push(mem_fetch *);
   void advance(double dram_time_seconds);
   mem_fetch *pop_return_for(unsigned source);

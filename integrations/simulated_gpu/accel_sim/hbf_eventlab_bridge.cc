@@ -5,6 +5,9 @@
 #include "mem_fetch.h"
 #include "hbf_system.h"
 #include "hbf_eventlab/gpu/page_controller.hpp"
+#include "hbf_eventlab/gpu/hbm_cache.hpp"
+#include <unordered_map>
+#include <unordered_set>
 #include "hbf_eventlab/gpu/page_interleaver.hpp"
 #include "hbf_eventlab/runtime/device_driver.hpp"
 #include "hbf_eventlab/gpu/configured_backend.hpp"
@@ -97,6 +100,99 @@ struct hbf_eventlab_bridge_t::implementation {
   std::uint64_t admitted=0,returned=0,completed=0,failed=0,image_pages=0,seeded_pages=0;
   std::uint64_t max_owned=0,max_return_queue=0,sector_requests=0;
   Tick sampled{};
+  std::unique_ptr<hbm::Cache> cache;
+  hbm::Config cache_config;
+  hbm::Layout cache_layout{};
+  std::vector<std::deque<mem_fetch*>> hbm_requests;
+  std::unordered_map<mem_fetch*,hbm::Done> hbm_pending;
+  std::map<GlobalRequestId,hbm::Done> hbf_pending;
+  std::unordered_set<std::uint64_t> ordinary_pages;
+  std::uint64_t ordinary_reads=0,ordinary_writes=0,hbm_completed=0;
+  std::ofstream cache_trace;
+  std::map<GlobalRequestId,Tick> cache_start;
+
+  bool cache_transfer(hbm::Transfer t,hbm::Done done) {
+    if(t.op==hbm::Operation::hbf_read) {
+      if(hbf_pending.size()>=limit)return false;
+      if(t.address>=config->hbf_size || t.bytes>config->hbf_size-t.address)
+        throw std::invalid_argument("cache fill exceeds HBF aperture");
+      auto& slot=map_page(t.address/4096);
+      const GlobalRequestId id{++next_id};
+      GpuTraceRequest read;
+      read.source=(t.address/64)%config->m_n_mem_sub_partition;
+      read.request={id,Op::Read,GlobalByteAddress{slot.address+t.address%4096},
+                    t.bytes,slot.content,{}, {},events.now()};
+      if(slot.image.value)read.request.after.push_back(slot.image);
+      if(slot.content)read.request.expected_content=slot.content;
+      hbf_pending.emplace(id,std::move(done));
+      controller->enqueue(std::move(read));
+      return true;
+    }
+    if(hbm_pending.size()>=limit)return false;
+    if(t.address<cache_layout.ordinary || t.address>cache_config.total_bytes-32 || t.bytes!=32)
+      throw std::logic_error("invalid HBM cache address");
+    mem_access_t access(t.write()?GLOBAL_ACC_W:GLOBAL_ACC_R,t.address,32,t.write(),config->gpgpu_ctx);
+    auto* mf=new mem_fetch(access,nullptr,0,t.write()?WRITE_PACKET_SIZE:READ_PACKET_SIZE,
+                           -1,-1,-1,config,gpu->gpu_tot_sim_cycle+gpu->gpu_sim_cycle);
+    hbm_requests.at(mf->get_tlx_addr().chip).push_back(mf);
+    hbm_pending.emplace(mf,std::move(done));
+    return true;
+  }
+  void setup_cache() {
+    const char* path=std::getenv("HBF_HBM_CACHE_CONFIG");
+    if(!path)return;
+    std::ifstream input(path);
+    cache_config=hbm::read_config(input);
+    const auto required=setting("HBF_HBM_ORDINARY_BYTES",0);
+    cache_layout=hbm::layout(cache_config,required);
+    if(!cache_config.ratio)return;
+    if(config->simple_dram_model || std::getenv("HBF_EVENTLAB_MODEL"))
+      throw std::invalid_argument("HBM cache requires detailed DRAM and EventLab");
+    hbm_requests.resize(config->m_n_mem);
+    if(auto file=std::getenv("HBF_HBM_CACHE_TRACE")) {
+      cache_trace.open(file);
+      if(!cache_trace)throw std::runtime_error("cannot open cache latency log");
+      cache_trace<<"id,address,bytes,hit,arrival_ps,ready_ps\n";
+    }
+    cache=std::make_unique<hbm::Cache>(cache_config,required,hbm::Ports{
+      [this](hbm::Transfer t,hbm::Done done){return cache_transfer(t,std::move(done));},
+      [this](std::uint64_t request,bool hit){
+        GlobalRequestId id{request};
+        auto* mf=owned.at(id);
+        if(cache_trace.is_open()) {
+          cache_trace<<request<<','<<logical(mf)<<','<<mf->get_data_size()<<','<<hit<<','
+                     <<cache_start.at(id).value<<','<<sampled.value<<'\n';
+          cache_start.erase(id);
+        }
+        complete(id,mf,sampled);
+      }});
+    std::cerr<<"HBM_LAYOUT ordinary="<<cache_layout.ordinary<<" data="<<cache_layout.data
+             <<" metadata="<<cache_layout.metadata<<" padding="<<cache_layout.padding
+             <<" sets="<<cache_layout.sets<<" required="<<required<<"\n";
+  }
+  void print_cache(FILE* fp) {
+    if(!cache)return;
+    if(cache_trace.is_open())cache_trace.flush();
+    const auto& s=cache->stats();
+    std::ostringstream row;
+    row<<"HBM_CACHE";
+#define HBM_METRIC(field) row<<" " #field "="<<s.field
+    HBM_METRIC(accesses); HBM_METRIC(hits); HBM_METRIC(misses); HBM_METRIC(merged);
+    HBM_METRIC(fills); HBM_METRIC(evictions); HBM_METRIC(replies); HBM_METRIC(ticks);
+    HBM_METRIC(tag_lookups); HBM_METRIC(tag_read_bytes); HBM_METRIC(tag_write_bytes);
+    HBM_METRIC(hbf_bytes); HBM_METRIC(hit_bytes); HBM_METRIC(reread_bytes);
+    HBM_METRIC(fill_bytes); HBM_METRIC(demand_bytes); HBM_METRIC(mshr_stalls);
+    HBM_METRIC(way_stalls); HBM_METRIC(fill_stalls); HBM_METRIC(port_stalls);
+    HBM_METRIC(bandwidth_stalls); HBM_METRIC(mshr_sum); HBM_METRIC(fill_queue_sum);
+    HBM_METRIC(max_mshr); HBM_METRIC(max_fill_queue); HBM_METRIC(max_active_fills);
+    HBM_METRIC(last_reply); HBM_METRIC(last_fill); HBM_METRIC(clears);
+#undef HBM_METRIC
+    row<<" ordinary_reads="<<ordinary_reads<<" ordinary_writes="<<ordinary_writes
+       <<" ordinary_pages="<<ordinary_pages.size()<<" hbm_completed="<<hbm_completed
+       <<" hbm_pending="<<hbm_pending.size()<<" hbf_pending="<<hbf_pending.size()
+       <<" drained="<<!busy();
+    std::fprintf(fp,"%s\n",row.str().c_str());
+  }
   long double epoch=0,last_seconds=-1;
   EventQueue events;
   std::unique_ptr<ConfiguredGpuBackend> backend;
@@ -148,6 +244,7 @@ struct hbf_eventlab_bridge_t::implementation {
     for(const char* name:{"HBF_EVENTLAB_PAGES_PER_CHANNEL","HBF_EVENTLAB_UCIE_GRADE",
                          "HBF_EVENTLAB_BURST_WRITES","HBF_EVENTLAB_RESIDENT_FRAGMENTS","HBF_EVENTLAB_FAIL_ONCE"})
       if(std::getenv(name))throw std::invalid_argument(std::string("move legacy backend override into INI: ")+name);
+    setup_cache();
     auto resolved=read_gpu_backend(path);
     const auto geometry=resolved.values().device.geometry;
     pages_per_channel=geometry.channel_bytes()/4096;
@@ -366,6 +463,13 @@ struct hbf_eventlab_bridge_t::implementation {
     if(owned.size()>=limit)throw std::logic_error("GPU admission exceeded bridge ownership limit");
     const auto relative=logical(mf),page=relative/4096;
     if(!config->hbf_route_all&&relative>=config->hbf_size)throw std::invalid_argument("GPU HBF address outside capacity");
+    if(cache) {
+      if(mf->is_write())throw std::invalid_argument("write to read-only HBF cache");
+      const auto id=admit(mf);
+      if(cache_trace.is_open())cache_start.emplace(id,events.now());
+      cache->read(id.value,relative,mf->get_data_size());
+      return;
+    }
     if (tokensim) {
       if (mf->is_write() || !tokensim_image.count(page) ||
           !mf->get_data_size() || mf->get_data_size() > 4096 - relative % 4096)
@@ -409,6 +513,10 @@ struct hbf_eventlab_bridge_t::implementation {
       if(item!=owned.end())log("FAILED",id,item->second,result.completed);
       // mem_fetch has no error response protocol. Never fake a successful reply.
       throw std::runtime_error(reason.str());
+    }
+    if(cache) {
+      auto node=hbf_pending.extract(id);
+      if(!node.empty()) {node.mapped()();return;}
     }
     if(item==owned.end())return; // explicit image transaction, not a GPU mf
     complete(id,item->second,result.completed);
@@ -458,6 +566,7 @@ struct hbf_eventlab_bridge_t::implementation {
       events.advance_idle_to(sampled);
     } else {
       backend->advance_open(sampled);
+      if(cache)cache->tick();
     }
   }
   mem_fetch *pop(unsigned source) {
@@ -473,10 +582,12 @@ struct hbf_eventlab_bridge_t::implementation {
     return result.second;
   }
   bool busy() const {
+    if(cache && (cache->busy() || !hbf_pending.empty() || !hbm_pending.empty()))return true;
     if (tokensim) return !owned.empty() || events.pending();
     return !owned.empty()||!controller->drained()||!host->activity().drained()||!device->activity().drained();
   }
   void print(FILE *fp) {
+    print_cache(fp);
     if(observations.out.is_open())observations.out.flush();
     if(gpu_returns.is_open())gpu_returns.flush();
     // Accel-Sim normally reports at each kernel boundary while its clock is
@@ -505,7 +616,32 @@ struct hbf_eventlab_bridge_t::implementation {
 
 hbf_eventlab_bridge_t::hbf_eventlab_bridge_t(const memory_config *c,gpgpu_sim *g):state(new implementation(c,g)){}
 hbf_eventlab_bridge_t::~hbf_eventlab_bridge_t(){delete state;}
-bool hbf_eventlab_bridge_t::full()const{return state->owned.size()>=state->limit;}
+bool hbf_eventlab_bridge_t::full()const{
+  return state->owned.size()>=state->limit || (state->cache && state->cache->full());
+}
+bool hbf_eventlab_bridge_t::cached()const{return bool(state->cache);}
+void hbf_eventlab_bridge_t::kernel_boundary(){state->cache->kernel_boundary();}
+mem_fetch* hbf_eventlab_bridge_t::peek_hbm(unsigned partition){
+  auto& q=state->hbm_requests.at(partition);
+  return q.empty()?nullptr:q.front();
+}
+void hbf_eventlab_bridge_t::take_hbm(unsigned partition){
+  state->hbm_requests.at(partition).pop_front();
+}
+bool hbf_eventlab_bridge_t::finish_hbm(mem_fetch* mf){
+  auto node=state->hbm_pending.extract(mf);
+  if(node.empty())return false;
+  ++state->hbm_completed;
+  node.mapped()();
+  return true;
+}
+void hbf_eventlab_bridge_t::ordinary_hbm(mem_fetch* mf){
+  auto& bytes=mf->is_write()?state->ordinary_writes:state->ordinary_reads;
+  bytes+=mf->get_data_size();
+  if(state->ordinary_pages.insert(mf->get_addr()/4096).second &&
+     state->ordinary_pages.size()>state->cache_layout.ordinary/4096)
+    hbm::layout(state->cache_config,state->ordinary_pages.size()*4096ULL);
+}
 void hbf_eventlab_bridge_t::push(mem_fetch *mf){if(!state->diag_enabled){state->push(mf);return;}const auto t=implementation::DiagClock::now();state->push(mf);state->diag_push_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(implementation::DiagClock::now()-t).count();}
 void hbf_eventlab_bridge_t::advance(double seconds){if(!state->diag_enabled){state->advance(seconds);return;}const auto t=implementation::DiagClock::now();state->advance(seconds);state->diag_advance_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(implementation::DiagClock::now()-t).count();state->diagnostic_periodic();}
 mem_fetch *hbf_eventlab_bridge_t::pop_return_for(unsigned source){if(!state->diag_enabled)return state->pop(source);const auto t=implementation::DiagClock::now();auto* r=state->pop(source);state->diag_pop_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(implementation::DiagClock::now()-t).count();return r;}
