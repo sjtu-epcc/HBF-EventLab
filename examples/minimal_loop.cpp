@@ -27,13 +27,15 @@ void protect_output(const std::string& output,const std::string& workload,const 
         throw std::invalid_argument("output must not overwrite workload or input configuration");
 }
 void usage() {
+    std::cout<<"hbf_eventlab_cli --list-config [--kind parameter|policy|microarchitecture|workload|runtime|output] [--config FILE] [--set key=value]\n"
+        <<"hbf_eventlab_cli --bandwidth [--config FILE] [--set key=value]\n";
     std::cout<<"usage: hbf_eventlab_cli workload.txt [--config FILE] [--set key=value] [--dump-config FILE]\n"
         <<"  [--channels N] [--interleave N] [--base N] [--burst] [--regular] [--open N]\n"
         <<"  [--mocs N] [--mocs-supported N] [--pending N] [--speed-grade 1|2|3]\n"
         <<"  [--replays N] [--retention N] [--pending-retries N] [--timeout-retries N] [--retry-delay N]\n"
         <<"  [--fail-sequence p,q] [--persistent-page N] [--max-tick N] [--max-events N]\n"
         <<"  [--trace] [--stats-json FILE] [--stats-events FILE] [--runtime-profile FILE]\n"
-        <<"Defaults < INI file < explicit CLI overrides (left to right). See docs/parameters.md.\n";
+        <<"Default profile: R2. --config replaces it. CLI overrides apply left to right. See docs/parameters.md.\n";
 }
 const char* result(LogicalResult r){return r==LogicalResult::Success?"Success":r==LogicalResult::Failed?"Failed":"Pending";}
 }
@@ -41,7 +43,9 @@ int main(int argc,char**argv){
     try{
         if(argc<2){usage();return 5;}
         if(std::string(argv[1])=="--help"){usage();return 0;}
-        std::string config_path;
+        bool catalog=false,bandwidth=false;
+        const bool query=std::string(argv[1]).rfind("--",0)==0;
+        std::string config_path,kind;
         std::vector<std::pair<std::string,std::string>> overrides;
         const std::map<std::string,std::string> aliases={
             {"--channels","device.geometry.host_channels"},{"--interleave","address.interleave_bytes"},
@@ -54,8 +58,15 @@ int main(int argc,char**argv){
             {"--max-tick","run.max_tick_ps"},{"--max-events","run.total_events"},
             {"--stats-json","output.statistics_json"},{"--stats-events","output.statistics_events_jsonl"},{"--dump-config","output.effective_config"},
             {"--runtime-profile","output.runtime_profile_json"}};
-        for(int i=2;i<argc;++i){
+        for(int i=query?1:2;i<argc;++i){
             const std::string key=argv[i];
+            if(query && key=="--list-config"){catalog=true;continue;}
+            if(query && key=="--bandwidth"){bandwidth=true;continue;}
+            if(query && key=="--kind" && i+1<argc){
+                kind=argv[++i];
+                if(kind.empty())throw std::invalid_argument("empty config kind");
+                continue;
+            }
             if(key=="--burst"){overrides.emplace_back("host.write_mode","burst4096");continue;}
             if(key=="--regular"){overrides.emplace_back("host.read_hint_mode","all_regular");continue;}
             if(key=="--trace"){overrides.emplace_back("output.trace","true");continue;}
@@ -73,14 +84,28 @@ int main(int argc,char**argv){
             else overrides.emplace_back(aliases.at(key),value);
         }
         SimulationConfiguration raw;
+        if(query && (catalog==bandwidth || (bandwidth && !kind.empty())))
+            throw std::invalid_argument("expected workload or one configuration query (--kind requires --list-config)");
         if(!config_path.empty()){
             std::ifstream file(config_path);if(!file)throw std::invalid_argument("cannot open configuration: "+config_path);
             raw=read_configuration(file,config_path);
-        }
+        }else raw=reference_configuration();
         for(const auto& o:overrides)apply_configuration_override(raw,o.first,o.second);
         const auto resolved=resolve_configuration(std::move(raw));
         const auto& cfg=resolved.values();const auto& hc=cfg.host;const auto& ec=cfg.execution;const auto& limits=cfg.run;
         const auto& geometry=cfg.device.geometry;
+        if(bandwidth){write_bandwidth_report(std::cout,resolved);return 0;}
+        if(catalog){
+            bool found=false;
+            for(const auto& field:configuration_catalog(resolved)){
+                const auto name=configuration_kind_name(field.kind);
+                if(!kind.empty() && kind!=name)continue;
+                std::cout<<name<<"\t"<<field.key<<"="<<field.value<<"\tdefault="<<field.default_value<<"\n";
+                found=true;
+            }
+            if(!found)throw std::invalid_argument("unknown config kind: "+kind);
+            return 0;
+        }
         const bool trace=cfg.output.trace;
         const std::optional<std::string> statistics_path=cfg.output.statistics_json.empty()?std::nullopt:std::optional<std::string>{cfg.output.statistics_json};
         protect_output(cfg.output.statistics_json,argv[1],config_path);
@@ -148,7 +173,7 @@ int main(int argc,char**argv){
         }
         if(event_stream)event_stream->finish(report.at,to_string(report.status));
         if(statistics_path) {
-            measurements.write_json(statistics_output,report.at,to_string(report.status));statistics_output.flush();
+            measurements.write_json(statistics_output,report.at,to_string(report.status),&resolved);statistics_output.flush();
             if(!statistics_output)throw std::runtime_error("cannot flush statistics output");
             std::cout<<"STATISTICS schema="<<StatisticsCollector::schema_version<<" file="<<*statistics_path<<" unit=tick (1 ps in CLI)\n";
         }

@@ -9,6 +9,7 @@
 #include "hbf_eventlab/runtime/device_driver.hpp"
 #include "hbf_eventlab/gpu/configured_backend.hpp"
 #include "hbf_eventlab/gpu/tokensim_latency.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <cmath>
 #include <chrono>
@@ -142,29 +143,30 @@ struct hbf_eventlab_bridge_t::implementation {
       throw std::invalid_argument("EventLab bridge requires 4KiB pages, 1..16 total channels, 1..65536 resident pages/channel");
     if(c->hbf_placement_mode==2)throw std::invalid_argument("explicit upstream placement table is not supported by EventLab bridge");
     const char* path=std::getenv("HBF_EVENTLAB_DEVICE_CONFIG");
-    if(!path)throw std::invalid_argument("HBF_EVENTLAB_DEVICE_CONFIG must name a complete backend INI");
+    const char* source=path ? path : "embedded-R2";
     // Backend settings have exactly one authority. Legacy overrides must be
     // migrated to the INI; GPU-only MSHR/routing settings remain external.
     for(const char* name:{"HBF_EVENTLAB_PAGES_PER_CHANNEL","HBF_EVENTLAB_UCIE_GRADE",
                          "HBF_EVENTLAB_BURST_WRITES","HBF_EVENTLAB_RESIDENT_FRAGMENTS","HBF_EVENTLAB_FAIL_ONCE"})
       if(std::getenv(name))throw std::invalid_argument(std::string("move legacy backend override into INI: ")+name);
-    auto resolved=read_gpu_backend(path);
+    auto resolved=path ? read_gpu_backend(path) : resolve_gpu_backend(reference_configuration());
     const auto geometry=resolved.values().device.geometry;
-    pages_per_channel=geometry.channel_bytes()/4096;
-    if(geometry.host_channels!=total_channels || !pages_per_channel || pages_per_channel>65536)
-      throw std::invalid_argument("backend geometry must match GPU channel routing and 1..65536 pages/channel");
+    // The sparse image limit applies to assigned compact slots, not the physical geometry.
+    pages_per_channel=std::min<std::uint64_t>(geometry.channel_bytes()/4096,65536);
+    if(geometry.host_channels!=total_channels || !pages_per_channel)
+      throw std::invalid_argument("backend geometry must match GPU channel routing and have at least one page/channel");
     if(c->hbf_channel_bw_gbps!=resolved.values().execution.ucie.effective_gbytes_per_second())
       throw std::invalid_argument("GPU channel bandwidth must match backend INI speed grade");
     const auto output=resolved.values().output.effective_config.empty()
-        ?std::string(path)+".effective.ini":resolved.values().output.effective_config;
-    if(std::filesystem::weakly_canonical(output)==std::filesystem::weakly_canonical(path))
+        ?std::string(source)+".effective.ini":resolved.values().output.effective_config;
+    if(path && std::filesystem::weakly_canonical(output)==std::filesystem::weakly_canonical(path))
       throw std::invalid_argument("effective config must not overwrite input INI");
     std::ofstream effective(output);
     if(!effective)throw std::runtime_error("cannot write effective configuration: "+output);
     write_effective_configuration(effective,resolved);effective.close();
     if(!effective)throw std::runtime_error("failed writing effective configuration");
     write_configuration_summary(std::cerr,resolved);
-    std::fprintf(stderr,"EVENTLAB_CONFIG source=%s effective=%s GPU legacy media timing fields ignored\n",path,output.c_str());
+    std::fprintf(stderr,"EVENTLAB_CONFIG source=%s effective=%s GPU legacy media timing fields ignored\n",source,output.c_str());
     if(const char *path=std::getenv("HBF_EVENTLAB_TRACE")) {
       trace.open(path);if(!trace)throw std::invalid_argument("cannot open EventLab lifecycle trace");
       trace<<"event,id,source,tick_ps,address,bytes,write\n";
@@ -256,7 +258,7 @@ struct hbf_eventlab_bridge_t::implementation {
             ch,static_cast<unsigned long long>(grid.period.value),
             static_cast<unsigned long long>(grid.domain(ch).phase.value));
     gc.issue_width=total_channels*2;gc.issue_limit=checked_add(limit,256);
-    gc.mshrs=setting("HBF_EVENTLAB_GPU_MSHRS",32);
+    gc.mshrs=setting("HBF_EVENTLAB_GPU_MSHRS",std::min<std::uint64_t>(2048,limit));
     if(!gc.mshrs||gc.mshrs>limit)
       throw std::invalid_argument("HBF_EVENTLAB_GPU_MSHRS must be in 1..gpgpu_hbf_max_outstanding");
     gc.write_buffers=c->hbf_write_buffer_entries;

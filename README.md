@@ -91,12 +91,12 @@ On Linux, run:
   --dump-config build/effective.ini \
   --stats-json build/normal-statistics.json
 
-./build/hbf_eventlab_cli examples/workloads/recovery.txt --open 4 --fail-sequence 2
+./build/hbf_eventlab_cli examples/workloads/recovery.txt --config configs/functional.ini --open 4 --fail-sequence 2
 ```
 
 On Windows, use `.\build\Release\hbf_eventlab_cli.exe` with the same arguments on one line.
 
-The first command saves the effective configuration and statistics; the second injects a program failure and exercises automatic recovery. Configuration precedence is defaults → INI → CLI overrides. See [Parameters](docs/parameters.md) for units, validation, and available policies.
+The first command saves the effective configuration and statistics; the second injects a program failure and exercises automatic recovery. With no INI, the CLI uses [R2](configs/R2.ini), the reference with 16 channels, 2,048 banks, two cache slots per bank and a 2 µs Sense. The simulated GPU replay uses 2,048 global 64 B MSHRs and 4,096 outstanding 32 B sectors. Explicit INIs replace R2 and retain the original defaults for omitted fields. CLI overrides apply last. Use `--bandwidth` to inspect the [bandwidth budget](docs/bandwidth.md). See [Parameters](docs/parameters.md) for units, validation, and available policies.
 
 ## Experiments
 
@@ -125,9 +125,9 @@ Public headers are in [include/hbf_eventlab](include/hbf_eventlab/). The [online
 
 ## Scope
 
-HBF-EventLab is a configurable functional and timing model. It uses symbolic `DataToken` content; NAND service times and buffer sizes are model parameters, and Core Die Channel reads default to ideal transport with optional fixed delay or shared bandwidth. Results describe the chosen configuration and have not been calibrated to an HBF product.
+HBF-EventLab is a configurable functional and timing model. It uses symbolic `DataToken` content; NAND service times and buffer sizes are model parameters, and R2 models shared Core Die Channel transport, TSVs, ECC decoding and SRAM contention. Results describe the chosen configuration and have not been calibrated to an HBF product.
 
-Read bursts, full AXI/CSR/ADMIN modeling, ECC, and thermal modeling are outside the current backend scope. See [Scope and Limitations](docs/scope_and_limitations.md) for supported responses and input restrictions. Report simulated time separately from simulator wall-clock runtime.
+Read bursts, full AXI/CSR/ADMIN modeling, bit-level ECC, and thermal modeling are outside the current backend scope. See [Scope and Limitations](docs/scope_and_limitations.md) for supported responses and input restrictions. Report simulated time separately from simulator wall-clock runtime.
 
 ## Documentation
 

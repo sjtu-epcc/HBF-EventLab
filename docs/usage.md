@@ -32,7 +32,7 @@ cmake -S . -B build-linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TE
 cmake --build build-linux-release --parallel "$(nproc)"
 ctest --test-dir build-linux-release --output-on-failure --parallel "$(nproc)"
 ./build-linux-release/hbf_eventlab_cli examples/workloads/normal.txt
-./build-linux-release/hbf_eventlab_cli examples/workloads/recovery.txt --open 4 --fail-sequence 2
+./build-linux-release/hbf_eventlab_cli examples/workloads/recovery.txt --config configs/functional.ini --open 4 --fail-sequence 2
 ```
 
 Debug 使用独立的 `build-linux-debug` 目录和 `-DCMAKE_BUILD_TYPE=Debug`；完整回归命令见 [贡献指南](../CONTRIBUTING.md#testing-and-verification)。
@@ -47,16 +47,16 @@ Debug 使用独立的 `build-linux-debug` 目录和 `-DCMAKE_BUILD_TYPE=Debug`�
 .\build\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --burst
 
 # page 2失败一次，由Host自动恢复
-.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --open 4 --fail-sequence 2
+.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --open 4 --fail-sequence 2
 
 # 恢复又在page 1失败，未完成终点仍保留到page 2
-.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --open 4 --fail-sequence 2,1
+.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --open 4 --fail-sequence 2,1
 
 # 预期退出码2：耗尽恢复预算
-.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --persistent-page 0
+.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --persistent-page 0
 
 # 预期退出码2：恢复数据缺失
-.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --fail-sequence 0 --retention 0
+.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --fail-sequence 0 --retention 0
 ```
 
 正式Global入口为 `hbf_eventlab_cli`。`hbf_eventlab_device_demo`展示独立Device事务驱动；`hbf_eventlab_demo`展示低层组件操作，不能代替Host闭环验证。单配置构建的可执行文件位于构建目录根部，不含`Release/`子目录。
@@ -66,28 +66,30 @@ Debug 使用独立的 `build-linux-debug` 目录和 `-DCMAKE_BUILD_TYPE=Debug`�
 | 参数 | 默认值与含义 |
 |---|---|
 | 第一个位置参数 | workload文件；运行时必需；单独使用 `--help` 可查看用法。 |
-| `--config FILE` | 加载一个 INI 配置文件；未指定时使用功能默认配置。 |
+| `--list-config [--kind TYPE]` | 无需 workload，列出解析值、类别和输入默认值。 |
+| `--bandwidth` | 无需 workload，按当前配置计算[理论带宽和并发估计](bandwidth.md)。 |
+| `--config FILE` | 加载一个 INI 配置文件；未指定时使用构建时内嵌的 [R2](../configs/R2.ini)。 |
 | `--set section.key=value` | 覆盖任意已注册参数；可重复使用。完整字段、单位和约束见[参数说明](parameters.md)。 |
 | `--dump-config FILE` | 导出包含所有默认值与显式覆盖的有效配置，可再次加载。 |
-| `--speed-grade N` | 默认1；选择1/2/3，派生带宽、最大模块数和最大堆叠层数。 |
-| `--mocs-supported N` | 默认256；声明设备支持的MOCS上限。 |
-| `--pending N` | 默认8；每channel的Pending写DLU上限，同时决定组装payload预算。 |
-| `--channels N` | 默认2个UCIe channel；静态几何仍校验合法范围。 |
-| `--interleave bytes` | 默认64B，Global交织粒度。 |
+| `--speed-grade N` | 默认3；选择1/2/3，派生带宽、最大模块数和最大堆叠层数。 |
+| `--mocs-supported N` | 默认8192；声明设备支持的MOCS上限。 |
+| `--pending N` | 默认128；每channel的Pending写DLU上限，同时决定组装payload预算。 |
+| `--channels N` | 默认16个UCIe channel；静态几何仍校验合法范围。 |
+| `--interleave bytes` | 默认4096B，Global交织粒度。 |
 | `--base bytes` | 默认0，Host全局地址起点；输入地址包含此base。 |
-| `--burst` | 默认关闭；显式将完整local DLU组为一次4KiB写事务。 |
-| `--regular` | 默认关闭；开启后全部读用Regular，默认则为每Global每channel尾Batch。 |
+| `--burst` | R2 已启用。将完整local DLU组为一次4KiB写事务。 |
+| `--regular` | R2 已启用，全用 Regular。functional.ini 使用尾 Batch。 |
 | `--open N` | 默认每channel两个Host打开DLU名额，必须为正。 |
 | `--replays N` | 默认每恢复任务最多三遍；0禁用恢复尝试。 |
 | `--pending-retries N` | 默认3；每个发送单元收到0x4后允许的额外命令尝试次数，初始发送不计；0关闭此类自动重试。 |
 | `--timeout-retries N` | 默认3；同一内容、页及当前pass内允许的额外整页组装轮数，初始组装不计；0关闭此类自动重试。 |
 | `--retry-delay N` | 默认1000000 Tick（当前为1µs）；从0x4响应计起的兜底等待间隔。容量相关完成反馈可提前唤醒；启用Pending重试时必须为正。 |
 | `--retention N` | 默认65536个64B符号片段；0关闭恢复数据保留。 |
-| `--mocs N` | 默认256；选定MOCS。Supported与Selected均须为1或256—16384内的2的幂，且Selected≤Supported。 |
+| `--mocs N` | 默认8192；选定MOCS。Supported与Selected均须为1或256—16384内的2的幂，且Selected≤Supported。 |
 | `--fail-sequence p,q` | 默认无；按序在指定页注入一次可重用program失败。 |
 | `--persistent-page p` | 默认无；该页每次program均失败。 |
-| `--max-tick N` | 默认1000000000000，绝对模拟时间上限，单位ps。 |
-| `--max-events N` | 默认10000000，累计callback上限；0关闭该项限额。 |
+| `--max-tick N` | R2 默认无上限，绝对模拟时间上限，单位ps。 |
+| `--max-events N` | R2 默认0，累计callback上限；0关闭该项限额。 |
 | `--trace` | 默认关闭；输出Host/Device事件及命令身份。 |
 | `--stats-json FILE` | 默认关闭；导出统一统计汇总、Global/逻辑片段/命令尝试明细、Pending曲线和DLU上下文历史。父目录须已存在；禁止覆盖输入workload。 |
 | `--stats-events FILE` | 追加JSONL观察事件流，按`output.statistics_buffer_bytes`字节阈值导出；与完整JSON可独立开启。 |
@@ -229,7 +231,7 @@ CLI的 `HOST` 行同时报告命令尝试和逻辑工作结果。计数单位如
 
 ```powershell
 .\build\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --stats-json build\normal-statistics.json
-.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --fail-sequence 2 --stats-json build\recovery-statistics.json
+.\build\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --fail-sequence 2 --stats-json build\recovery-statistics.json
 ```
 
 `IStatisticsSink`只接收观察事件；`StatisticsCollector`提供有限workload的精确记录、只读查询及JSON。Host和Device在load/首次移交之前挂接同一个collector，其生命周期应覆盖两侧。一个collector对应一次Host/Device运行；限额中断后继续同一次运行时沿用它。独立Device也可单独挂接，此时没有Global/逻辑记录；替代Host端口用于完整统计时，应提供相同的Device侧统计事件。

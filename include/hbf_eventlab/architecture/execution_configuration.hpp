@@ -33,6 +33,13 @@ struct LinkOverheadConfiguration {
 struct UcieExecutionConfiguration {
     UcieSpeedGrade speed_grade=UcieSpeedGrade::Grade1;
     LinkOverheadConfiguration overhead;
+    std::string accounting="legacy_additive";
+    // In payload mode the grade already budgets overhead on data-bearing packets.
+    // Pure control still consumes its own lane, including error responses.
+    std::uint64_t service_bytes(bool response,std::uint64_t payload) const {
+        if(payload && accounting=="effective_payload") return payload;
+        return checked_add(response?overhead.response_control_bytes:overhead.request_control_bytes,payload);
+    }
     std::uint64_t effective_gbytes_per_second() const { return ucie_speed_profile(speed_grade).effective_gbytes_per_second; }
     Tick serialization(std::uint64_t service_bytes) const;
 };

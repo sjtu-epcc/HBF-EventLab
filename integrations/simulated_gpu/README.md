@@ -2,6 +2,12 @@
 
 The adapter translates GPU sector requests into work for the incremental HBF Host. The same Host, Device, and event queue serve both the C++ tests and the Accel-Sim bridge. The public CMake target is `HBFEventLab::simulated_gpu`.
 
+### Reference replay
+
+The [replay launcher](../../experiments/simulated_gpu/gpt2/run_replay.sh) selects [R2](../../configs/R2.ini) unless given a sixth argument. The bundled GPU config sets 4096 global sector slots. GPU_MAX_OUTSTANDING overrides that setting in the launcher. HBF_EVENTLAB_GPU_MSHRS defaults to 2048 global 64 B merge entries. The SG3 interface uses 188 GB/s per channel under the effective payload convention. Use a fresh output directory per run.
+
+When invoked directly, the bridge uses embedded R2 if HBF_EVENTLAB_DEVICE_CONFIG is absent. Pass the same 16-channel routing, 188 GB/s and 4096 outstanding slots to Accel-Sim. Its own configuration controls these values. Without a MSHR setting the bridge caps the default at the sector limit. The sparse adapter can map up to 65536 compacted 4 KiB pages per channel within the declared geometry. See the [archived GPT-2 recipe](../../experiments/simulated_gpu/gpt2/README.md) for its original 512-entry run.
+
 From the repository root, build the controller and run its tests:
 
 ```sh

@@ -2619,10 +2619,10 @@
 | 分类边界说明 | 48/94/188是每UCIe module系统读写吞吐来源；不能据此证明每个模拟事务固定控制字节数或内部全双工细节。 |
 | 规范依据／无直接依据说明 | §5.1.2.1 p29、§5.1.2.2 p32、§5.1.2.3 p35。 |
 | 关联要求／条目 | REQ-MODEL；[ADR-LOOP-L05](#adr-loop-l05)；[ADR-LOOP-M01](#adr-loop-m01) |
-| 选择理由 | 有效带宽已含对应效率，不再次扣除；把源数据和新增服务成本假设分开。 |
+| 选择理由 | 档位已包含协议效率。为复现保留 legacy_additive 的额外服务成本，effective_payload 对有载荷事务仅计载荷，避免同类成本重复扣减。两种模式均对纯控制包收费。见[计费与带宽验证](bandwidth.md)。 |
 | 模型假设／参数依据 | 默认48GB/s；ceil(service_bytes*1000/rate) ps；控制服务量16B是模型假定。 |
 | 实现位置（函数／成员） | [Tick UcieExecutionConfiguration::serialization](../src/architecture/execution_configuration.cpp)；[HandoffResult DeviceDriver::try_submit](../src/runtime/device_driver.cpp#L77)；[void DeviceDriver::start_response](../src/runtime/device_driver.cpp#L406) |
-| 验证测试与覆盖 | 整数服务时间计算和不同channel带宽并行；没有硬件校准。<br>[Device：configuration](../CMakeLists.txt#L160)；[Device：multi_channel_bandwidth](../CMakeLists.txt#L163) |
+| 验证测试与覆盖 | [带宽回归](../tests/bandwidth_cli.py)覆盖两种计费的实测差分速率、分组资源和窗口；整数服务时间计算和不同channel带宽并行；没有硬件校准。<br>[Device：configuration](../CMakeLists.txt#L160)；[Device：multi_channel_bandwidth](../CMakeLists.txt#L163) |
 | 实现状态／验证状态 | 已实现于当前支持子集；V2。 |
 | 已知限制 | 非上述档位允许研究；方向独立、channel↔module一对一是当前抽象，未做吞吐校准。 |
 
@@ -3491,7 +3491,7 @@
 | 分类边界说明 | 最大模块数／堆叠层数不强迫实际取满；不把有效带宽、控制当量和真实AXI开销等同。 |
 | 规范依据／无直接依据说明 | OCP v0.7.0 §5.1.2.1—§5.1.2.3：48／94／188GB/s及各档位上限。 |
 | 关联要求／条目 | [ADR-LOOP-L04](#adr-loop-l04)；[ADR-LOOP-M01](#adr-loop-m01) |
-| 选择理由 | 避免独立填写带宽与结构上限时构造相互矛盾的配置，同时保留可研究的链路开销模型。 |
+| 选择理由 | 档位派生上限。[配置目录与理论预算](bandwidth.md)按用途标注字段，与规范证据等级独立。流读假设、资源上限和观测窗口是项目的分析口径，不参与调度。 |
 | 模型假设／参数依据 | 一个Host channel对应一个UCIe模块，dies_per_channel对应可寻址Core堆叠层数。Grade1上限8模块／8层，Grade2／3均16／16；服务量与时延单独校验非负或正值及算术溢出。 |
 | 实现位置（函数／成员） | [ucie_speed_profile()](../src/architecture/ucie_profile.cpp)；[UcieExecutionConfiguration / LinkOverheadConfiguration](../include/hbf_eventlab/architecture/execution_configuration.hpp)；[ExecutionConfiguration::validate / serialization](../src/architecture/execution_configuration.cpp)。 |
 | 验证测试与覆盖 | [configuration.cpp](../tests/configuration.cpp)：grades、grade_limits、timing、buffers、zeros；[CLI测试](../tests/check_configuration_cli.cmake)：invalid_grade、buffer。 |
@@ -3931,6 +3931,15 @@
 | 已知限制 | 任意回调不能由现有INI序列化；异常是会话终结错误，不等同于协议program-fail响应。 |
 
 ## 5. 参数与模型假设
+
+### R2 参考配置与兼容边界
+
+**关系为无直接规定。** R2 是项目选定的跨实验比较起点。其参数组合、并发深度和时序数值不代表特定硬件的实测规格。各操作的规范行为仍由对应条目约束。
+
+CLI 和模拟 GPU 桥接在没有 INI 时通过 reference_configuration() 读入构建时嵌入的 [R2](../configs/R2.ini)。显式提供 INI 时从原字段初值读取，避免旧的部分 INI 继承 R2 的拓扑、计时和写入模式。直接构造 SimulationConfiguration 仍适用于小型功能测试。R2 关闭累计事件、逻辑片段与总时长上限，保留同 Tick 保护和 4096 个 Host 驻留片段的预算。长任务可显式设置运行上限。
+
+模拟 GPU 参考入口按整个桥接实例分配 2048 个 64 B 合并条目与 4096 个 32 B 请求名额。这两个预算独立于每通道的 Selected MOCS。声明几何和桥接稀疏映射容量分开检查，每通道至多紧凑映射 65536 页，越界拒绝分配。研究性配置及统计口径见[参数](parameters.md)与[带宽](bandwidth.md)。
+
 
 
 

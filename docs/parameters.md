@@ -1,8 +1,10 @@
 # HBF EventLab 参数
 
-统一入口采用单个 INI 配置文件。参数按 device、address、host、execution、faults、run、output 分组；配置在创建运行组件前解析、校验并冻结。默认值目前是未经校准的产品参数，仅服务于功能验证。
+统一入口采用单个 INI 配置文件。参数按 device、address、host、execution、faults、run、output 分组；配置在创建运行组件前解析、校验并冻结。无 INI 的 CLI 与模拟 GPU 桥接均采用 [R2](../configs/R2.ini)。这些参数属于研究模型设定，尚未经过硬件校准。
 
 ## 使用与覆盖顺序
+
+使用 `--list-config [--kind policy]` 查看分类，`--bandwidth` 查看每通道与设备总预算。详见[带宽与测量口径](bandwidth.md)。
 
 从仓库根目录运行，例如：
 
@@ -13,7 +15,7 @@
 
 Linux 使用相应构建目录中的 `hbf_eventlab_cli`；配置格式相同。
 
-覆盖顺序为 **内建默认值 → 一个配置文件 → 显式 CLI 覆盖**。`--config` 在命令行中的位置不影响此顺序；多个 `--set` 或简写选项修改同一字段时，按命令行从左到右，最后一次生效。未提供的 CLI 选项不会覆盖文件值。一个文件内重复指定同一完整键会报错。
+**无 INI 时使用 R2，有 INI 时使用该文件，最后应用 CLI 覆盖**。下表默认值指显式 INI 中省略字段时使用的 C++ 初值，保留旧配置的含义。R2 的各字段可用 `--list-config` 查看。R2 对完整页使用 burst4096，分片写或页内交织实验需同时设置 host.write_mode=fragment64。需要旧的紧凑模型时请传入 configs/functional.ini。`--config` 在命令行中的位置不影响此顺序；多个 `--set` 或简写选项修改同一字段时，按命令行从左到右，最后一次生效。未提供的 CLI 选项不会覆盖文件值。一个文件内重复指定同一完整键会报错。
 
 `--set section.key=value` 可以覆盖本文列出的全部输入字段。既有 `--channels`、`--mocs`、`--open` 等是同一字段的简写，见 [CLI 用法](usage.md#cli参数)。`--help` 打印用法。
 
@@ -132,12 +134,13 @@ Pending 上限与组装存储仍耦合：每 channel 配置 `Pending × 4096B` �
 | `execution.media_timing.program_ps` | `500000` | program 服务时间，正数。 |
 | `execution.media_timing.erase_ps` | `1000000` | erase 服务时间，正数。 |
 | `execution.media_timing.cache_access_ps` | `100` | Cache 读取服务时间，正数。 |
+| `execution.ucie.accounting` | `legacy_additive` | 保留历史额外控制当量。`effective_payload` 对有数据的传输仅计载荷，两者均计无数据包的控制服务。 |
 | `execution.ucie.request_control_bytes` | `16` | 请求方向控制服务字节当量，正数，不是逐拍 AXI 或真实包头尺寸。 |
 | `execution.ucie.response_control_bytes` | `16` | 返回方向控制服务字节当量，正数。 |
 | `execution.ucie.request_fixed_latency_ps` | `100` | 请求序列化后附加固定延迟，允许 0；不延长链路带宽占用。 |
 | `execution.ucie.response_fixed_latency_ps` | `100` | 返回序列化后附加固定延迟，允许 0。 |
 
-序列化时间为 `ceil((控制服务字节 + payload 字节) × 1000 / 档位有效GBps)` Tick；请求、返回分别占用各自方向的链路。当前采用有效带宽计费，不另建逐拍 AXI。可表示范围内仍可能发生乘法／加法溢出，最大已支持事务的计费会在配置阶段检查；运行期间的事件时间加法也有溢出保护。
+序列化时间为 `ceil(按 accounting 确定的服务字节 × 1000 / 档位有效GBps)` Tick；请求、返回分别占用各自方向的链路。当前采用有效带宽计费，不另建逐拍 AXI。可表示范围内仍可能发生乘法／加法溢出，最大已支持事务的计费会在配置阶段检查；运行期间的事件时间加法也有溢出保护。
 
 ### 缓冲与调度
 
@@ -407,6 +410,8 @@ latency_ps=40000
 页号不得超出 pages_per_block；sequence 和 persistent 不同时启用。原有 CLI 故障选项默认仍作用于逻辑 block 0，但现在可通过统一配置改变目标。故障注入器独立于 Host，Host 只看到正常响应接口。
 
 ## run 与 output
+
+`output.bandwidth_begin_ps` 默认为 0，`output.bandwidth_end_ps` 默认为 none（统计到停止）。显式终点必须大于起点。启用完整统计后额外输出指定区间，详见[带宽统计](bandwidth.md)。
 
 | 完整配置键 | 默认值 | 约束与含义 |
 |---|---|---|

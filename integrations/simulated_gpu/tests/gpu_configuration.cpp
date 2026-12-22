@@ -32,6 +32,17 @@ Outcome exercise(ResolvedSimulationConfiguration c){
 int main(int argc,char** argv){try{
     check(argc>=3,"mode input.ini [effective.ini]");const std::string mode=argv[1];
     auto resolved=read_gpu_backend(argv[2]);auto c=resolved.values();
+    if(mode=="reference"){
+        auto embedded=resolve_gpu_backend(reference_configuration());
+        std::ostringstream a,b;
+        write_effective_configuration(a,resolved);
+        write_effective_configuration(b,embedded);
+        check(a.str()==b.str(),"embedded R2 differs from file");
+        check(c.device.geometry.host_channels==16 && c.device.geometry.banks_per_die==32 &&
+              c.device.selected.mocs_selected==8192 && c.host.max_resident_fragments==4096,
+              "unexpected R2 profile");
+        exercise(std::move(embedded));return 0;
+    }
     if(mode=="experiment"){
         if(argc==4){std::ofstream out(argv[3]);write_effective_configuration(out,resolved);check(bool(out),"effective write failed");}
         write_configuration_summary(std::cout,resolved);exercise(std::move(resolved));return 0;

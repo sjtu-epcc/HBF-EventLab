@@ -1,8 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
 project(HBFEventLab VERSION 0.5.0 LANGUAGES CXX)
+# Embed the same INI used by scripts, so the CLI also works outside the source tree.
+set(r2_ini "${CMAKE_CURRENT_SOURCE_DIR}/configs/R2.ini")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${r2_ini}")
+file(READ "${r2_ini}" HBF_R2_INI)
+configure_file(src/configuration/reference.cpp.in reference.cpp @ONLY)
 add_library(hbf_eventlab
+    "${CMAKE_CURRENT_BINARY_DIR}/reference.cpp"
     src/diagnostics/runtime_profile.cpp
     src/configuration/simulation_configuration.cpp
+    src/configuration/bandwidth.cpp
+    src/statistics/bandwidth.cpp
     src/host/host_configuration.cpp
     src/architecture/topology_configuration.cpp
     src/architecture/ucie_profile.cpp
@@ -199,6 +207,8 @@ if(BUILD_TESTING)
         add_test(NAME experiment_qwen_audit_unit COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qwen_online.py")
         set_tests_properties(experiment_qwen_audit_unit PROPERTIES TIMEOUT 30)
+        add_test(NAME bandwidth_cli COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/bandwidth_cli.py" $<TARGET_FILE:hbf_eventlab_cli>)
         add_test(NAME statistics_stream_cli COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_event_stream.py"
             "$<TARGET_FILE:hbf_eventlab_cli>" "${CMAKE_CURRENT_SOURCE_DIR}/examples/workloads/normal.txt"

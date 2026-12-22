@@ -92,6 +92,14 @@ struct ClockSummary {
     std::uint64_t margins=0,same_edge=0,within_100ps=0,within_500ps=0,within_1ns=0,within_5ns=0,within_10ns=0;
     std::uint64_t acceptance_edges=0,acceptance_ps=0,timers=0,timer_ps=0,nand_edges=0,nand_ps=0;
 };
+class ResolvedSimulationConfiguration;
+struct BandwidthSummary {
+    Tick begin{},end{};
+    std::map<std::string,std::uint64_t> bytes;
+    std::map<std::string,double> GBps, busy_fraction, rate_over_peak;
+    std::optional<double> sense_per_host_read, sense_per_unique_page;
+    std::uint64_t distinct_sensed_pages=0;
+};
 struct StatisticsSummary {
     ClockSummary clock;
     ProgramDataSummary program_data;
@@ -136,7 +144,10 @@ public:
     const auto& read_window_releases() const {return read_window_releases_;}
     StatisticsSummary summarize(Tick at) const;
     // Schema 2, ticks (not wall-clock time). The caller supplies run stop metadata.
-    void write_json(std::ostream&,Tick at,const std::string& stop_reason) const;
+    // Completion window (begin,end]. A resolved config enables capacity normalization.
+    BandwidthSummary bandwidth(Tick begin,Tick end,const ResolvedSimulationConfiguration* config=nullptr) const;
+    void write_json(std::ostream&,Tick at,const std::string& stop_reason,
+                    const ResolvedSimulationConfiguration* config=nullptr) const;
 private:
     void record(const StatGlobalDefined&); void record(const StatWorkDefined&);
     void record(const StatInputRegistered&);

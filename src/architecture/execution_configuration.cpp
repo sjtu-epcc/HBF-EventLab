@@ -1,4 +1,5 @@
 #include "hbf_eventlab/architecture/execution_configuration.hpp"
+#include <algorithm>
 namespace hbf_eventlab {
 void CoreCommandLinkConfiguration::validate() const {
     if(mode!=CoreLinkMode::Ideal && mode!=CoreLinkMode::SharedLink && mode!=CoreLinkMode::FixedDelay)
@@ -199,6 +200,8 @@ void ExecutionConfiguration::validate(const StaticDeviceDescription& d) const {
     if(!media_timing.program.value) throw std::invalid_argument("execution.media_timing.program_ps: must be positive");
     if(!media_timing.erase.value) throw std::invalid_argument("execution.media_timing.erase_ps: must be positive");
     if(!media_timing.cache_access.value) throw std::invalid_argument("execution.media_timing.cache_access_ps: must be positive");
+    if(ucie.accounting!="legacy_additive" && ucie.accounting!="effective_payload")
+        throw std::invalid_argument("execution.ucie.accounting: expected legacy_additive or effective_payload");
     if(!ucie.overhead.request_control_bytes) throw std::invalid_argument("execution.ucie.request_control_bytes: must be positive");
     if(!ucie.overhead.response_control_bytes) throw std::invalid_argument("execution.ucie.response_control_bytes: must be positive");
     if(!buffers.ingress.entries) throw std::invalid_argument("execution.buffers.ingress_entries: must be positive");
@@ -209,8 +212,8 @@ void ExecutionConfiguration::validate(const StaticDeviceDescription& d) const {
         throw std::invalid_argument("execution.buffers.ingress_payload_bytes: must fit largest advertised write transaction");
     try {
         const auto largest_write=d.capabilities().write_burst?dlu_bytes:host_unit_bytes;
-        const auto request=ucie.serialization(checked_add(ucie.overhead.request_control_bytes,largest_write));
-        const auto response=ucie.serialization(checked_add(ucie.overhead.response_control_bytes,host_unit_bytes));
+        const auto request=ucie.serialization(std::max(ucie.service_bytes(false,0),ucie.service_bytes(false,largest_write)));
+        const auto response=ucie.serialization(std::max(ucie.service_bytes(true,0),ucie.service_bytes(true,host_unit_bytes)));
         (void)checked_add(request.value,ucie.overhead.request_fixed_latency.value);
         (void)checked_add(response.value,ucie.overhead.response_fixed_latency.value);
     } catch(const std::overflow_error&) {

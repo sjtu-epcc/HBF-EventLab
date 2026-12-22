@@ -8,13 +8,13 @@ A prepared replay consists of `kernelslist.g`, the trace files it names, `manife
 
 ### Replay and compare
 
-Build the [simulated GPU adapter](../../../integrations/simulated_gpu/README.md) and source the external simulator's Release environment in the replay shell. The launcher expects a fresh output directory. Example from the repository root:
+Build the [simulated GPU adapter](../../../integrations/simulated_gpu/README.md) and source the external simulator's Release environment in the replay shell. The launcher expects a fresh output directory. The launcher defaults to R2, 2048 MSHRs and the supplied GPU configuration (4096 sector slots in the bundled configuration). To reproduce the archived short run, pin its original profile as below.
 
 ```sh
 exp="$PWD/experiments/simulated_gpu/gpt2"
 bin="$SIM_ROOT/gpu-simulator/bin/release/accel-sim.out"
-RUN_TIMEOUT=7200 bash "$exp/run_replay.sh" "$bin" "$exp/config/gpgpusim.config" \
-  "$SHORT_REPLAY/kernelslist.g" "$REPLAY/image-pages.txt" "$OUT/short"
+HBF_EVENTLAB_GPU_MSHRS=512 RUN_TIMEOUT=7200 bash "$exp/run_replay.sh" "$bin" "$exp/config/gpgpusim.config" \
+  "$SHORT_REPLAY/kernelslist.g" "$REPLAY/image-pages.txt" "$OUT/short" "$exp/config/gpt2-eventlab-device.ini"
 python3 "$exp/audit_trace.py" "$OUT/short/eventlab.csv"
 ```
 

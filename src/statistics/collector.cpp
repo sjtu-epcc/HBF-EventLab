@@ -1,4 +1,5 @@
 #include "hbf_eventlab/statistics/collector.hpp"
+#include "hbf_eventlab/configuration/simulation_configuration.hpp"
 #include <algorithm>
 #include <iomanip>
 #include <locale>
@@ -245,13 +246,53 @@ StatisticsSummary StatisticsCollector::summarize(Tick at) const {
     for(auto& entry:samples)s.latency.emplace(entry.first,summarize_samples(entry.second));
     return s;
 }
-void StatisticsCollector::write_json(std::ostream& destination,Tick at,const std::string& stop) const {
+namespace {
+void bandwidth_json(std::ostream& out,const BandwidthSummary& b) {
+    out<<"{\"begin_ps\":"<<b.begin.value<<",\"end_ps\":"<<b.end.value
+       <<",\"duration_ps\":"<<b.end.value-b.begin.value
+       <<",\"distinct_sensed_pages\":"<<b.distinct_sensed_pages;
+    auto dict=[&](const char* key,const auto& entries) {
+        out<<",\""<<key<<"\":{";
+        bool comma=false;
+        for(const auto& e:entries) {
+            if(comma)out<<',';
+            out<<quote(e.first)<<':'<<e.second;
+            comma=true;
+        }
+        out<<'}';
+    };
+    dict("bytes",b.bytes);
+    dict("GBps",b.GBps);
+    dict("busy_fraction",b.busy_fraction);
+    dict("rate_over_peak",b.rate_over_peak);
+    auto ratio=[&](const char* key,std::optional<double> value) {
+        out<<",\""<<key<<"\":";
+        if(value)out<<*value;else out<<"null";
+    };
+    ratio("sense_per_host_read",b.sense_per_host_read);
+    ratio("sense_per_unique_page",b.sense_per_unique_page);
+    out<<'}';
+}
+}
+void StatisticsCollector::write_json(std::ostream& destination,Tick at,const std::string& stop,
+                                     const ResolvedSimulationConfiguration* config) const {
     const auto s=summarize(at);
     // Keep serialization independent of the caller's locale/format flags.
     std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
     out<<"{\"schema_version\":"<<schema_version<<",\"time_unit\":\"tick\",\"at\":"<<at.value<<",\"stop_reason\":"<<quote(stop)
        <<",\"summary\":{\"globals\":";counts_json(out,s.globals);
     out<<",\"logical_work\":";counts_json(out,s.logical_work);out<<",\"attempts\":";counts_json(out,s.attempts);
+    out<<",\"bandwidth\":";
+    bandwidth_json(out,bandwidth(Tick{},at,config));
+    if(config) {
+        const auto& o=config->values().output;
+        if(o.bandwidth_begin.value || o.bandwidth_end) {
+            const auto end=o.bandwidth_end && *o.bandwidth_end<at?*o.bandwidth_end:at;
+            out<<",\"bandwidth_window\":";
+            if(end<o.bandwidth_begin)out<<"null";
+            else bandwidth_json(out,bandwidth(o.bandwidth_begin,end,config));
+        }
+    }
     const auto& clk=s.clock;
     if(clk.acceptance_edges || clk.timers || clk.nand_edges || clk.margins)
         out<<",\"clock\":{\"acceptance_edges\":"<<clk.acceptance_edges<<",\"acceptance_wait_ps\":"<<clk.acceptance_ps

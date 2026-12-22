@@ -1,4 +1,4 @@
-execute_process(COMMAND "${PROGRAM}" "${WORKLOAD}" --stats-json "${OUTPUT}" ${ARGS}
+execute_process(COMMAND "${PROGRAM}" "${WORKLOAD}" --config "${CMAKE_CURRENT_LIST_DIR}/../configs/functional.ini" --stats-json "${OUTPUT}" ${ARGS}
     RESULT_VARIABLE result OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
 if(NOT "${result}" STREQUAL "${EXPECTED}")
     message(FATAL_ERROR "exit=${result}, expected=${EXPECTED}\n${stdout}\n${stderr}")

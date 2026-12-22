@@ -1,0 +1,9 @@
+#include "hbf_eventlab/configuration/simulation_configuration.hpp"
+#include <sstream>
+
+namespace hbf_eventlab {
+SimulationConfiguration reference_configuration() {
+    std::istringstream input(R"hbf_r2(@HBF_R2_INI@)hbf_r2");
+    return read_configuration(input, "configs/R2.ini");
+}
+}

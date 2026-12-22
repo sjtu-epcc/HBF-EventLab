@@ -245,145 +245,149 @@ template<class T> std::string format(const std::optional<T>& value) {return valu
 template<class T> std::string format(const std::vector<T>& value) {
     std::string result="[";for(const auto& v:value) {if(result.size()>1)result+=", ";result+=format(v);}return result+"]";
 }
-struct Field {std::function<void(const std::string&)> set;std::function<std::string()> get;};
+struct Field {ConfigurationKind kind;std::function<void(const std::string&)> set;std::function<std::string()> get;};
 using Fields=std::map<std::string,Field>;
 // Bind only configuration data, never runtime state. The same field list drives
 // parsing and effective export, so a newly exposed key cannot silently disappear.
 Fields fields(SimulationConfiguration& c) {
     Fields out;
-    auto add=[&](const std::string& key,auto& value) {
-        out.emplace(key,Field{[&value](const auto& s){parse(s,value);},[&value]{return format(value);}});
+    using Kind=ConfigurationKind;
+    auto add=[&](Kind kind,const std::string& key,auto& value) {
+        out.emplace(key,Field{kind,[&value](const auto& s){parse(s,value);},[&value]{return format(value);}});
     };
     auto& d=c.device;auto& e=c.execution;auto& h=c.host;
-    add("device.spec_profile",d.spec_profile);add("device.ucie_speed_grade",e.ucie.speed_grade);
-    add("device.geometry.host_channels",d.geometry.host_channels);
-    add("device.geometry.dies_per_channel",d.geometry.dies_per_channel);
-    add("device.geometry.banks_per_die",d.geometry.banks_per_die);
-    add("device.geometry.pages_per_block",d.geometry.pages_per_block);
-    add("device.geometry.blocks_per_bank",d.geometry.blocks_per_bank);
-    add("device.geometry.spare_blocks_per_bank",d.geometry.spare_blocks_per_bank);
-    add("device.capabilities.mocs_supported",d.capabilities.mocs_supported);
-    add("device.capabilities.max_pending_write_dlus",d.capabilities.max_pending_write_dlus);
-    add("device.capabilities.read_burst",d.capabilities.read_burst);add("device.capabilities.write_burst",d.capabilities.write_burst);
-    add("device.selected.mocs_selected",d.selected.mocs_selected);
-    add("device.selected.assembly_timeout_ps",d.selected.assembly_timeout);
-    out.emplace("device.selected.zone_size_dlus",Field{[&d](const auto& s){
+    add(Kind::Microarchitecture,"device.spec_profile",d.spec_profile);add(Kind::Parameter,"device.ucie_speed_grade",e.ucie.speed_grade);
+    add(Kind::Parameter,"device.geometry.host_channels",d.geometry.host_channels);
+    add(Kind::Parameter,"device.geometry.dies_per_channel",d.geometry.dies_per_channel);
+    add(Kind::Parameter,"device.geometry.banks_per_die",d.geometry.banks_per_die);
+    add(Kind::Parameter,"device.geometry.pages_per_block",d.geometry.pages_per_block);
+    add(Kind::Parameter,"device.geometry.blocks_per_bank",d.geometry.blocks_per_bank);
+    add(Kind::Parameter,"device.geometry.spare_blocks_per_bank",d.geometry.spare_blocks_per_bank);
+    add(Kind::Parameter,"device.capabilities.mocs_supported",d.capabilities.mocs_supported);
+    add(Kind::Parameter,"device.capabilities.max_pending_write_dlus",d.capabilities.max_pending_write_dlus);
+    add(Kind::Microarchitecture,"device.capabilities.read_burst",d.capabilities.read_burst);add(Kind::Microarchitecture,"device.capabilities.write_burst",d.capabilities.write_burst);
+    add(Kind::Parameter,"device.selected.mocs_selected",d.selected.mocs_selected);
+    add(Kind::Parameter,"device.selected.assembly_timeout_ps",d.selected.assembly_timeout);
+    out.emplace("device.selected.zone_size_dlus",Field{Kind::Parameter,[&d](const auto& s){
         if(s=="auto") d.selected.zone_size_dlus=0;
         else {const auto n=integer(s);if(!n)throw std::invalid_argument("use auto or a positive DLU count");d.selected.zone_size_dlus=n;}
     },[&d]{return d.selected.zone_size_dlus?format(d.selected.zone_size_dlus):"auto";}});
-    add("device.topology.core_channels_per_ucie",d.topology.core_channels_per_ucie);
-    add("device.topology.tsv_groups_per_ucie",d.topology.tsv_groups_per_ucie);
-    add("device.topology.core_channel_to_tsv_group",d.topology.core_channel_to_tsv_group);
-    add("device.topology.die_to_core_channel",d.topology.die_to_core_channel);
-    add("device.capacity_policy.max_hole_permille",d.capacity_policy.max_hole_permille);
-    add("address.global_base",c.address.global_base);add("address.interleave_bytes",c.address.interleave_bytes);
-    add("host.send_policy",h.send_policy);add("host.write_mode",h.writes);add("host.read_hint_mode",h.hints);
-    add("host.max_open_dlus_per_channel",h.max_open_dlus_per_channel);
-    add("host.retained_fragments",h.retained_fragments);add("host.max_logical_fragments",h.max_logical_fragments);
-    add("host.max_resident_fragments",h.max_resident_fragments);
-    add("host.recovery.max_replay_passes",h.max_replay_passes);
-    add("host.refresh.mode",h.refresh.mode);
-    add("host.refresh.policy",h.refresh.policy);
-    add("host.refresh.max_active_tasks",h.refresh.max_active_tasks);
-    add("host.refresh.max_defer_ps",h.refresh.max_defer);
-    add("execution.ecc_fault.refresh_effect",e.ecc_fault.refresh_effect);
-    add("host.retry.max_pending_retries",h.max_pending_retries);add("host.retry.max_timeout_retries",h.max_timeout_retries);
-    add("host.retry.pending_delay_ps",h.pending_retry_delay);
-    add("execution.media_variation.sense_model",e.media_variation.sense_model);
-    add("execution.media_variation.sense_scope",e.media_variation.sense_scope);
-    add("execution.media_variation.sense_half_range_ps",e.media_variation.sense_half_range);
-    add("execution.media_variation.seed",e.media_variation.seed);
-    add("execution.media_timing.sense_ps",e.media_timing.sense);add("execution.media_timing.program_ps",e.media_timing.program);
-    add("execution.media_timing.erase_ps",e.media_timing.erase);add("execution.media_timing.cache_access_ps",e.media_timing.cache_access);
-    add("execution.ucie.request_control_bytes",e.ucie.overhead.request_control_bytes);
-    add("execution.ucie.response_control_bytes",e.ucie.overhead.response_control_bytes);
-    add("execution.ucie.request_fixed_latency_ps",e.ucie.overhead.request_fixed_latency);
-    add("execution.ucie.response_fixed_latency_ps",e.ucie.overhead.response_fixed_latency);
-    add("execution.raw_buffer.pages_per_bank",e.raw_pages_per_bank);
-    add("execution.read_pipeline.bank_release",e.bank_release);
-    add("execution.read_pipeline.transfer_ps",e.read_transfer);
-    add("execution.bank_cache.allocation",e.cache_allocation);
-    add("execution.bank_cache.allocation_timing",e.allocation_timing);
-    add("execution.bank_cache.victim_hit_closure",e.victim_hit_closure);
-    add("host.retry.max_read_retries",h.max_read_retries);
-    add("host.retry.read_retry_delay_ps",h.read_retry_delay);
-    add("execution.read_retry.mode",e.read_retry.mode);
-    add("execution.read_retry.page_protection",e.read_retry.page_protection);
-    add("execution.read_retry.protection_timeout_ps",e.read_retry.protection_timeout);
-    add("execution.read_retry.max_device_retries",e.read_retry.max_device_retries);
-    add("execution.read_retry.retry_setup_ps",e.read_retry.retry_setup);
-    add("execution.ecc_fault.mode",e.ecc_fault.mode);
-    add("execution.ecc_fault.script",e.ecc_fault.script);
-    add("execution.ecc_fault.seed",e.ecc_fault.seed);
-    add("execution.ecc_fault.cecc_ppm",e.ecc_fault.cecc_ppm);
-    add("execution.ecc_fault.retry_ppm",e.ecc_fault.retry_ppm);
-    add("execution.ecc_fault.uecc_ppm",e.ecc_fault.uecc_ppm);
-    add("execution.ecc_buffer.mode",e.ecc_buffer.mode);
-    add("execution.ecc_buffer.scope",e.ecc_buffer.scope);
-    add("execution.ecc_buffer.pages_per_pool",e.ecc_buffer.pages_per_pool);
-    add("execution.ecc_buffer.release",e.ecc_buffer.release);
-    add("execution.ecc.mode",e.ecc.mode);
-    add("execution.ecc.scope",e.ecc.scope);
-    add("execution.ecc.engines",e.ecc.engines);
-    add("execution.ecc.latency_ps",e.ecc.latency);
-    add("execution.ecc.initiation_interval_ps",e.ecc.initiation_interval);
-    add("execution.ecc.scheduler",e.ecc.scheduler);
-    add("execution.tsv.mode",e.tsv.mode);
-    add("execution.tsv.scope",e.tsv.scope);
-    add("execution.tsv.scheduler",e.tsv.scheduler);
-    add("execution.core_link.organization",e.core_link.organization);
-    add("execution.core_link.arbitration",e.core_link.arbitration);
-    add("execution.core_command_link.mode",e.core_command_link.mode);
-    add("execution.core_command_link.sense_latency_ps",e.core_command_link.sense_latency);
-    add("execution.core_command_link.program_latency_ps",e.core_command_link.program_latency);
-    add("execution.core_command_link.erase_latency_ps",e.core_command_link.erase_latency);
-    add("execution.core_command_link.sense_occupancy_ps",e.core_command_link.sense_occupancy);
-    add("execution.core_command_link.program_occupancy_ps",e.core_command_link.program_occupancy);
-    add("execution.core_command_link.erase_occupancy_ps",e.core_command_link.erase_occupancy);
-    add("execution.core_command_link.pipeline_latency_ps",e.core_command_link.pipeline_latency);
-    add("execution.program_data_link.mode",e.program_data_link.mode);
-    add("execution.program_data_link.transfer_ps",e.program_data_link.transfer);
-    add("execution.core_data_link.mode",e.core_data_link.mode);
-    add("execution.core_data_link.bandwidth_bytes_per_second",e.core_data_link.bandwidth_bytes_per_second);
-    add("execution.core_data_link.scheduler",e.core_data_link.scheduler);
-    add("execution.core_data_link.pipeline_latency_ps",e.core_data_link.pipeline_latency);
-    add("execution.cache_fill.latency_ps",e.cache_fill_latency);
-    add("execution.sram.mode",e.sram.mode);
-    add("execution.sram.scope",e.sram.scope);
-    add("execution.sram.scheduler",e.sram.scheduler);
-    add("execution.sram.miss_return",e.sram.miss_return);
-    add("execution.sram.read_ports",e.sram.read_ports);
-    add("execution.sram.write_ports",e.sram.write_ports);
-    add("execution.sram.shared_ports",e.sram.shared_ports);
-    add("execution.sram.read_bandwidth_bytes_per_second",e.sram.read_bandwidth_bytes_per_second);
-    add("execution.sram.write_bandwidth_bytes_per_second",e.sram.write_bandwidth_bytes_per_second);
-    add("execution.sram.shared_bandwidth_bytes_per_second",e.sram.shared_bandwidth_bytes_per_second);
-    add("execution.sram.fill_quantum_bytes",e.sram.fill_quantum_bytes);
-    add("execution.sram.max_consecutive",e.sram.max_consecutive);
-    add("execution.bank_cache.pages_per_bank",e.bank_cache_pages_per_bank);
-    add("execution.buffers.ingress_entries",e.buffers.ingress.entries);add("execution.buffers.ingress_payload_bytes",e.buffers.ingress.payload_bytes);
-    add("execution.buffers.egress_entries",e.buffers.egress.entries);add("execution.buffers.egress_payload_bytes",e.buffers.egress.payload_bytes);
-    add("execution.clock.mode",e.clock.mode);
-    add("execution.clock.period_ps",e.clock.period);
-    add("execution.clock.phase_ps",e.clock.phase);
-    add("execution.clock.phase_seed",e.clock.phase_seed);
-    add("execution.clock.align_acceptance",e.clock.align_acceptance);
-    add("execution.clock.align_timer",e.clock.align_timer);
-    add("execution.clock.align_nand_issue",e.clock.align_nand_issue);
-    add("execution.clock.same_edge",e.clock.same_edge);
-    add("execution.clock.timer_resolution_ps",e.clock.timer_resolution);
-    add("execution.read_dispatch.policy",e.read_dispatch.policy);add("execution.read_dispatch.wait_ps",e.read_dispatch.wait);
-    add("execution.read_dispatch.threshold",e.read_dispatch.threshold);
-    add("execution.nand_scheduler.sense_order",e.sense_order);
-    add("execution.nand_scheduler.policy",e.nand_scheduler);add("execution.ucie_scheduler.policy",e.ucie_scheduler);
-    add("faults.channel",c.faults.target.channel);add("faults.die",c.faults.target.die);
-    add("faults.bank",c.faults.target.bank);add("faults.block",c.faults.target.block);
-    add("faults.fail_sequence",c.faults.fail_sequence);add("faults.persistent_page",c.faults.persistent_page);
-    add("run.max_tick_ps",c.run.max_tick);add("run.total_events",c.run.events.total_events);
-    add("run.events_per_tick",c.run.events.events_per_tick);add("run.rounds_per_tick",c.run.events.rounds_per_tick);
-    add("output.trace",c.output.trace);add("output.statistics_json",c.output.statistics_json);add("output.effective_config",c.output.effective_config);
-    add("output.runtime_profile_json",c.output.runtime_profile_json);
-    add("output.statistics_events_jsonl",c.output.statistics_events_jsonl);add("output.statistics_buffer_bytes",c.output.statistics_buffer_bytes);
+    add(Kind::Parameter,"device.topology.core_channels_per_ucie",d.topology.core_channels_per_ucie);
+    add(Kind::Parameter,"device.topology.tsv_groups_per_ucie",d.topology.tsv_groups_per_ucie);
+    add(Kind::Microarchitecture,"device.topology.core_channel_to_tsv_group",d.topology.core_channel_to_tsv_group);
+    add(Kind::Microarchitecture,"device.topology.die_to_core_channel",d.topology.die_to_core_channel);
+    add(Kind::Parameter,"device.capacity_policy.max_hole_permille",d.capacity_policy.max_hole_permille);
+    add(Kind::Workload,"address.global_base",c.address.global_base);add(Kind::Parameter,"address.interleave_bytes",c.address.interleave_bytes);
+    add(Kind::Policy,"host.send_policy",h.send_policy);add(Kind::Policy,"host.write_mode",h.writes);add(Kind::Policy,"host.read_hint_mode",h.hints);
+    add(Kind::Parameter,"host.max_open_dlus_per_channel",h.max_open_dlus_per_channel);
+    add(Kind::Parameter,"host.retained_fragments",h.retained_fragments);add(Kind::Parameter,"host.max_logical_fragments",h.max_logical_fragments);
+    add(Kind::Parameter,"host.max_resident_fragments",h.max_resident_fragments);
+    add(Kind::Parameter,"host.recovery.max_replay_passes",h.max_replay_passes);
+    add(Kind::Policy,"host.refresh.mode",h.refresh.mode);
+    add(Kind::Policy,"host.refresh.policy",h.refresh.policy);
+    add(Kind::Parameter,"host.refresh.max_active_tasks",h.refresh.max_active_tasks);
+    add(Kind::Parameter,"host.refresh.max_defer_ps",h.refresh.max_defer);
+    add(Kind::Workload,"execution.ecc_fault.refresh_effect",e.ecc_fault.refresh_effect);
+    add(Kind::Parameter,"host.retry.max_pending_retries",h.max_pending_retries);add(Kind::Parameter,"host.retry.max_timeout_retries",h.max_timeout_retries);
+    add(Kind::Parameter,"host.retry.pending_delay_ps",h.pending_retry_delay);
+    add(Kind::Microarchitecture,"execution.media_variation.sense_model",e.media_variation.sense_model);
+    add(Kind::Microarchitecture,"execution.media_variation.sense_scope",e.media_variation.sense_scope);
+    add(Kind::Parameter,"execution.media_variation.sense_half_range_ps",e.media_variation.sense_half_range);
+    add(Kind::Parameter,"execution.media_variation.seed",e.media_variation.seed);
+    add(Kind::Parameter,"execution.media_timing.sense_ps",e.media_timing.sense);add(Kind::Parameter,"execution.media_timing.program_ps",e.media_timing.program);
+    add(Kind::Parameter,"execution.media_timing.erase_ps",e.media_timing.erase);add(Kind::Parameter,"execution.media_timing.cache_access_ps",e.media_timing.cache_access);
+    add(Kind::Microarchitecture,"execution.ucie.accounting",e.ucie.accounting);
+    add(Kind::Parameter,"execution.ucie.request_control_bytes",e.ucie.overhead.request_control_bytes);
+    add(Kind::Parameter,"execution.ucie.response_control_bytes",e.ucie.overhead.response_control_bytes);
+    add(Kind::Parameter,"execution.ucie.request_fixed_latency_ps",e.ucie.overhead.request_fixed_latency);
+    add(Kind::Parameter,"execution.ucie.response_fixed_latency_ps",e.ucie.overhead.response_fixed_latency);
+    add(Kind::Parameter,"execution.raw_buffer.pages_per_bank",e.raw_pages_per_bank);
+    add(Kind::Microarchitecture,"execution.read_pipeline.bank_release",e.bank_release);
+    add(Kind::Parameter,"execution.read_pipeline.transfer_ps",e.read_transfer);
+    add(Kind::Policy,"execution.bank_cache.allocation",e.cache_allocation);
+    add(Kind::Policy,"execution.bank_cache.allocation_timing",e.allocation_timing);
+    add(Kind::Policy,"execution.bank_cache.victim_hit_closure",e.victim_hit_closure);
+    add(Kind::Parameter,"host.retry.max_read_retries",h.max_read_retries);
+    add(Kind::Parameter,"host.retry.read_retry_delay_ps",h.read_retry_delay);
+    add(Kind::Policy,"execution.read_retry.mode",e.read_retry.mode);
+    add(Kind::Policy,"execution.read_retry.page_protection",e.read_retry.page_protection);
+    add(Kind::Parameter,"execution.read_retry.protection_timeout_ps",e.read_retry.protection_timeout);
+    add(Kind::Parameter,"execution.read_retry.max_device_retries",e.read_retry.max_device_retries);
+    add(Kind::Parameter,"execution.read_retry.retry_setup_ps",e.read_retry.retry_setup);
+    add(Kind::Workload,"execution.ecc_fault.mode",e.ecc_fault.mode);
+    add(Kind::Workload,"execution.ecc_fault.script",e.ecc_fault.script);
+    add(Kind::Workload,"execution.ecc_fault.seed",e.ecc_fault.seed);
+    add(Kind::Workload,"execution.ecc_fault.cecc_ppm",e.ecc_fault.cecc_ppm);
+    add(Kind::Workload,"execution.ecc_fault.retry_ppm",e.ecc_fault.retry_ppm);
+    add(Kind::Workload,"execution.ecc_fault.uecc_ppm",e.ecc_fault.uecc_ppm);
+    add(Kind::Microarchitecture,"execution.ecc_buffer.mode",e.ecc_buffer.mode);
+    add(Kind::Microarchitecture,"execution.ecc_buffer.scope",e.ecc_buffer.scope);
+    add(Kind::Parameter,"execution.ecc_buffer.pages_per_pool",e.ecc_buffer.pages_per_pool);
+    add(Kind::Microarchitecture,"execution.ecc_buffer.release",e.ecc_buffer.release);
+    add(Kind::Microarchitecture,"execution.ecc.mode",e.ecc.mode);
+    add(Kind::Microarchitecture,"execution.ecc.scope",e.ecc.scope);
+    add(Kind::Parameter,"execution.ecc.engines",e.ecc.engines);
+    add(Kind::Parameter,"execution.ecc.latency_ps",e.ecc.latency);
+    add(Kind::Parameter,"execution.ecc.initiation_interval_ps",e.ecc.initiation_interval);
+    add(Kind::Policy,"execution.ecc.scheduler",e.ecc.scheduler);
+    add(Kind::Microarchitecture,"execution.tsv.mode",e.tsv.mode);
+    add(Kind::Microarchitecture,"execution.tsv.scope",e.tsv.scope);
+    add(Kind::Policy,"execution.tsv.scheduler",e.tsv.scheduler);
+    add(Kind::Microarchitecture,"execution.core_link.organization",e.core_link.organization);
+    add(Kind::Policy,"execution.core_link.arbitration",e.core_link.arbitration);
+    add(Kind::Microarchitecture,"execution.core_command_link.mode",e.core_command_link.mode);
+    add(Kind::Parameter,"execution.core_command_link.sense_latency_ps",e.core_command_link.sense_latency);
+    add(Kind::Parameter,"execution.core_command_link.program_latency_ps",e.core_command_link.program_latency);
+    add(Kind::Parameter,"execution.core_command_link.erase_latency_ps",e.core_command_link.erase_latency);
+    add(Kind::Parameter,"execution.core_command_link.sense_occupancy_ps",e.core_command_link.sense_occupancy);
+    add(Kind::Parameter,"execution.core_command_link.program_occupancy_ps",e.core_command_link.program_occupancy);
+    add(Kind::Parameter,"execution.core_command_link.erase_occupancy_ps",e.core_command_link.erase_occupancy);
+    add(Kind::Parameter,"execution.core_command_link.pipeline_latency_ps",e.core_command_link.pipeline_latency);
+    add(Kind::Microarchitecture,"execution.program_data_link.mode",e.program_data_link.mode);
+    add(Kind::Parameter,"execution.program_data_link.transfer_ps",e.program_data_link.transfer);
+    add(Kind::Microarchitecture,"execution.core_data_link.mode",e.core_data_link.mode);
+    add(Kind::Parameter,"execution.core_data_link.bandwidth_bytes_per_second",e.core_data_link.bandwidth_bytes_per_second);
+    add(Kind::Policy,"execution.core_data_link.scheduler",e.core_data_link.scheduler);
+    add(Kind::Parameter,"execution.core_data_link.pipeline_latency_ps",e.core_data_link.pipeline_latency);
+    add(Kind::Parameter,"execution.cache_fill.latency_ps",e.cache_fill_latency);
+    add(Kind::Microarchitecture,"execution.sram.mode",e.sram.mode);
+    add(Kind::Microarchitecture,"execution.sram.scope",e.sram.scope);
+    add(Kind::Policy,"execution.sram.scheduler",e.sram.scheduler);
+    add(Kind::Microarchitecture,"execution.sram.miss_return",e.sram.miss_return);
+    add(Kind::Parameter,"execution.sram.read_ports",e.sram.read_ports);
+    add(Kind::Parameter,"execution.sram.write_ports",e.sram.write_ports);
+    add(Kind::Parameter,"execution.sram.shared_ports",e.sram.shared_ports);
+    add(Kind::Parameter,"execution.sram.read_bandwidth_bytes_per_second",e.sram.read_bandwidth_bytes_per_second);
+    add(Kind::Parameter,"execution.sram.write_bandwidth_bytes_per_second",e.sram.write_bandwidth_bytes_per_second);
+    add(Kind::Parameter,"execution.sram.shared_bandwidth_bytes_per_second",e.sram.shared_bandwidth_bytes_per_second);
+    add(Kind::Parameter,"execution.sram.fill_quantum_bytes",e.sram.fill_quantum_bytes);
+    add(Kind::Parameter,"execution.sram.max_consecutive",e.sram.max_consecutive);
+    add(Kind::Parameter,"execution.bank_cache.pages_per_bank",e.bank_cache_pages_per_bank);
+    add(Kind::Parameter,"execution.buffers.ingress_entries",e.buffers.ingress.entries);add(Kind::Parameter,"execution.buffers.ingress_payload_bytes",e.buffers.ingress.payload_bytes);
+    add(Kind::Parameter,"execution.buffers.egress_entries",e.buffers.egress.entries);add(Kind::Parameter,"execution.buffers.egress_payload_bytes",e.buffers.egress.payload_bytes);
+    add(Kind::Microarchitecture,"execution.clock.mode",e.clock.mode);
+    add(Kind::Parameter,"execution.clock.period_ps",e.clock.period);
+    add(Kind::Parameter,"execution.clock.phase_ps",e.clock.phase);
+    add(Kind::Parameter,"execution.clock.phase_seed",e.clock.phase_seed);
+    add(Kind::Microarchitecture,"execution.clock.align_acceptance",e.clock.align_acceptance);
+    add(Kind::Microarchitecture,"execution.clock.align_timer",e.clock.align_timer);
+    add(Kind::Microarchitecture,"execution.clock.align_nand_issue",e.clock.align_nand_issue);
+    add(Kind::Policy,"execution.clock.same_edge",e.clock.same_edge);
+    add(Kind::Parameter,"execution.clock.timer_resolution_ps",e.clock.timer_resolution);
+    add(Kind::Policy,"execution.read_dispatch.policy",e.read_dispatch.policy);add(Kind::Parameter,"execution.read_dispatch.wait_ps",e.read_dispatch.wait);
+    add(Kind::Parameter,"execution.read_dispatch.threshold",e.read_dispatch.threshold);
+    add(Kind::Policy,"execution.nand_scheduler.sense_order",e.sense_order);
+    add(Kind::Policy,"execution.nand_scheduler.policy",e.nand_scheduler);add(Kind::Policy,"execution.ucie_scheduler.policy",e.ucie_scheduler);
+    add(Kind::Workload,"faults.channel",c.faults.target.channel);add(Kind::Workload,"faults.die",c.faults.target.die);
+    add(Kind::Workload,"faults.bank",c.faults.target.bank);add(Kind::Workload,"faults.block",c.faults.target.block);
+    add(Kind::Workload,"faults.fail_sequence",c.faults.fail_sequence);add(Kind::Workload,"faults.persistent_page",c.faults.persistent_page);
+    add(Kind::Runtime,"run.max_tick_ps",c.run.max_tick);add(Kind::Runtime,"run.total_events",c.run.events.total_events);
+    add(Kind::Runtime,"run.events_per_tick",c.run.events.events_per_tick);add(Kind::Runtime,"run.rounds_per_tick",c.run.events.rounds_per_tick);
+    add(Kind::Output,"output.trace",c.output.trace);add(Kind::Output,"output.statistics_json",c.output.statistics_json);add(Kind::Output,"output.effective_config",c.output.effective_config);
+    add(Kind::Output,"output.bandwidth_begin_ps",c.output.bandwidth_begin);
+    add(Kind::Output,"output.bandwidth_end_ps",c.output.bandwidth_end);
+    add(Kind::Output,"output.runtime_profile_json",c.output.runtime_profile_json);
+    add(Kind::Output,"output.statistics_events_jsonl",c.output.statistics_events_jsonl);add(Kind::Output,"output.statistics_buffer_bytes",c.output.statistics_buffer_bytes);
     return out;
 }
 void assign(Fields& available,const std::string& key,const std::string& value) {
@@ -395,6 +399,26 @@ void assign(Fields& available,const std::string& key,const std::string& value) {
 void policy(const std::string& key,const std::string& value,const char* supported) {
     if(value!=supported)throw std::invalid_argument(key+": unsupported policy '"+value+"'; supported: "+supported);
 }
+}
+const char* configuration_kind_name(ConfigurationKind k) {
+    switch(k) {
+    case ConfigurationKind::Parameter:return "parameter";
+    case ConfigurationKind::Policy:return "policy";
+    case ConfigurationKind::Microarchitecture:return "microarchitecture";
+    case ConfigurationKind::Workload:return "workload";
+    case ConfigurationKind::Runtime:return "runtime";
+    case ConfigurationKind::Output:return "output";
+    }
+    throw std::invalid_argument("unknown configuration kind");
+}
+std::vector<ConfigurationEntry> configuration_catalog(const ResolvedSimulationConfiguration& r) {
+    auto c=r.values();
+    auto defaults=reference_configuration();
+    const auto base=fields(defaults);
+    std::vector<ConfigurationEntry> result;
+    for(const auto& f:fields(c))
+        result.push_back({f.first,f.second.get(),base.at(f.first).get(),f.second.kind});
+    return result;
 }
 SimulationConfiguration read_configuration(std::istream& in,const std::string& source) {
     SimulationConfiguration c;auto available=fields(c);std::set<std::string> assigned;
@@ -433,6 +457,8 @@ ResolvedSimulationConfiguration resolve_configuration(SimulationConfiguration c)
     if(!d.topology.tsv_groups_per_ucie) d.topology.tsv_groups_per_ucie=d.topology.core_channels_per_ucie;
     StaticDeviceDescription description(g,d.capabilities,d.selected,d.topology,d.capacity_policy);
     c.execution.validate(description);c.host.validate();
+    if(c.output.bandwidth_end && c.output.bandwidth_end->value<=c.output.bandwidth_begin.value)
+        throw std::invalid_argument("output.bandwidth_end_ps must exceed bandwidth_begin_ps");
     if(!c.output.statistics_buffer_bytes)throw std::invalid_argument("output.statistics_buffer_bytes: must be positive");
     validate_host_send_policy(c.host.send_policy);
     policy("execution.read_dispatch.policy",c.execution.read_dispatch.policy,"window");
@@ -475,10 +501,12 @@ void write_effective_configuration(std::ostream& out,const ResolvedSimulationCon
         else out<<n<<" x "<<rate;
         out<<" ("<<n<<" "<<(c.execution.grouped()?"TSV groups":"core channels")<<")\n";
     }
+    write_bandwidth_report(out,resolved,"# ");
     std::string section;
     for(const auto& f:fields(c)) {
         const auto dot=f.first.rfind('.');const auto next=f.first.substr(0,dot);
         if(next!=section){section=next;out<<"\n["<<section<<"]\n";}
+        out<<"# "<<configuration_kind_name(f.second.kind)<<"\n";
         out<<f.first.substr(dot+1)<<" = "<<f.second.get()<<"\n";
     }
 }
@@ -491,7 +519,7 @@ void write_configuration_summary(std::ostream& out,const ResolvedSimulationConfi
        <<" open_dlus="<<c.host.max_open_dlus_per_channel<<" mocs="<<d.selected.mocs_selected
        <<" mocs_supported="<<d.capabilities.mocs_supported<<" pending_limit="<<d.capabilities.max_pending_write_dlus<<"\n"
        <<"CONFIG tick=1ps speed_grade="<<static_cast<std::uint32_t>(e.ucie.speed_grade)
-       <<" bandwidth_GBps="<<e.ucie.effective_gbytes_per_second()<<" sense="<<e.media_timing.sense.value
+       <<" bandwidth_GBps="<<e.ucie.effective_gbytes_per_second()<<" ucie_accounting="<<e.ucie.accounting<<" sense="<<e.media_timing.sense.value
        <<" program="<<e.media_timing.program.value<<" erase="<<e.media_timing.erase.value
        <<" assembly_timeout="<<d.selected.assembly_timeout.value<<" read_window="<<e.read_dispatch.wait.value
        <<" read_threshold="<<e.read_dispatch.threshold<<" host_policy="<<c.host.send_policy

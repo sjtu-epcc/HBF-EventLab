@@ -91,12 +91,12 @@ Linux 示例：
   --dump-config build/effective.ini \
   --stats-json build/normal-statistics.json
 
-./build/hbf_eventlab_cli examples/workloads/recovery.txt --open 4 --fail-sequence 2
+./build/hbf_eventlab_cli examples/workloads/recovery.txt --config configs/functional.ini --open 4 --fail-sequence 2
 ```
 
 Windows 使用 `.\build\Release\hbf_eventlab_cli.exe`，将相同参数写在一行。
 
-第一条命令保存实际生效配置与统计结果；第二条注入 program 故障并触发自动恢复。参数覆盖顺序为默认值 → INI → CLI。单位、合法性校验及可选策略见[参数文档](docs/parameters.md)。
+第一条命令保存实际生效配置与统计结果；第二条注入 program 故障并触发自动恢复。不传 INI 时，CLI 采用 [R2](configs/R2.ini)，含 16 个通道、2,048 个 Bank、每 Bank 两槽和 2 µs Sense。模拟 GPU 回放采用全局 2,048 个 64 B MSHR 和 4,096 个 32 B 请求名额。显式 INI 取代 R2，省略字段沿用原有字段默认值，CLI 覆盖最后生效。用 `--bandwidth` 检查[带宽预算](docs/bandwidth.md)。单位、合法性校验及可选策略见[参数文档](docs/parameters.md)。
 
 ## 实验
 
@@ -125,9 +125,9 @@ Windows 使用 `.\build\Release\hbf_eventlab_cli.exe`，将相同参数写在一
 
 ## 适用范围
 
-HBF-EventLab 是可配置的功能与时序模型，使用符号化 `DataToken` 表示内容。NAND 服务时间与缓冲深度是模型参数，Core Die Channel 读通路默认理想，可选固定延迟或共享带宽。结果反映所选配置，尚未针对真实 HBF 产品校准。
+HBF-EventLab 是可配置的功能与时序模型，使用符号化 `DataToken` 表示内容。NAND 服务时间与缓冲深度是模型参数，R2 模拟 Core Die Channel 共享传输、TSV、ECC 解码与 SRAM 竞争。结果反映所选配置，尚未针对真实 HBF 产品校准。
 
-当前后端不包含读 burst、完整 AXI/CSR/ADMIN、ECC 和温度模型。已支持响应与输入限制见[范围和限制](docs/scope_and_limitations.md)。实验应分别报告模拟时间与模拟器程序的墙钟运行时间。
+当前后端不包含读 burst、完整 AXI/CSR/ADMIN、位级 ECC 和温度模型。已支持响应与输入限制见[范围和限制](docs/scope_and_limitations.md)。实验应分别报告模拟时间与模拟器程序的墙钟运行时间。
 
 ## 文档
 

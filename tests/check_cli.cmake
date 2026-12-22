@@ -1,4 +1,4 @@
-execute_process(COMMAND "${PROGRAM}" "${WORKLOAD}" ${ARGS}
+execute_process(COMMAND "${PROGRAM}" "${WORKLOAD}" --config "${CMAKE_CURRENT_LIST_DIR}/../configs/functional.ini" ${ARGS}
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if(NOT "${result}" STREQUAL "${EXPECTED}")
     message(FATAL_ERROR "exit=${result}, expected=${EXPECTED}\n${output}\n${errors}")

@@ -144,14 +144,14 @@ Linux 的构建与全量回归命令见 [贡献指南](../CONTRIBUTING.md#testin
 以下使用上一节构建的Release可执行文件。每条命令执行后用`$LASTEXITCODE`核对退出码；失败示例中的2或4是预期结果，不能统一当成执行故障。
 
 ```powershell
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --burst
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --open 4 --fail-sequence 2
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --open 4 --fail-sequence 2,1
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --persistent-page 0
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --fail-sequence 0 --retention 0
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\partial.txt
-.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --max-tick 100
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --config configs\functional.ini
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --config configs\functional.ini --burst
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --open 4 --fail-sequence 2
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --open 4 --fail-sequence 2,1
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --persistent-page 0
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\recovery.txt --config configs\functional.ini --fail-sequence 0 --retention 0
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\partial.txt --config configs\functional.ini
+.\build-verify\Release\hbf_eventlab_cli.exe examples\workloads\normal.txt --config configs\functional.ini --max-tick 100
 ```
 
 | 案例 | 预期exit | 结果摘要与检查项 |

@@ -141,7 +141,7 @@ HandoffResult DeviceDriver::try_submit(const LocalTransaction& input,Receiver re
     if(!channel.rx.fits(payload)) waits.push_back(WaitKey::channel_key(WaitReason::IngressSpace,ch));
     if(!waits.empty()) return {HandoffDisposition::NotTaken,{},std::move(waits)};
     const TransferAttemptId id{checked_add(next_attempt_,1)};
-    const auto service=checked_add(config_.ucie.overhead.request_control_bytes,payload);
+    const auto service=config_.ucie.service_bytes(false,payload);
     // There is no hidden unbounded request queue: source offers only when this lane
     // can start. Request-side arbitration of multiple source records belongs to Host.
     const std::vector<TransferCandidateView> offer{{id.value,id.value,cmd.op,service}};
@@ -741,7 +741,7 @@ void DeviceDriver::start_response(ChannelId ch) {
     const auto candidate=[this,ch](const Transaction& t) -> TransferCandidateView {
         const auto& cmd=t.input.command;
         const auto payload=cmd.op==Op::Read && reads_.response(ch,cmd.id)->data?host_unit_bytes:0;
-        return {t.id.value,t.accepted_sequence,cmd.op,checked_add(config_.ucie.overhead.response_control_bytes,payload)};
+        return {t.id.value,t.accepted_sequence,cmd.op,config_.ucie.service_bytes(true,payload)};
     };
     TransferCandidateView chosen{};
     if(config_.ucie_scheduler=="fifo") {
