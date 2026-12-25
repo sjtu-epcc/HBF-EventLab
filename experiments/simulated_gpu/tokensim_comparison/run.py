@@ -19,9 +19,9 @@ def run_case(args, out, replay, count, model, env):
     run = out / f"{count}_cta" / model
     command = [str(args.accel_sim), "-config", str(out / "gpu.config"),
                "-trace", str(replay / "kernelslist.g"), "-gpgpu_deadlock_detect", "0",
-               "-gpgpu_hbf_channel_bw_gbps", "188", "-gpgpu_hbf_trace_level", "0"]
+               "-gpgpu_hbf_channel_bw_gbps", "188"]
     backend_config = out / "backend.ini"
-    case_env = dict(env, HBF_BACKEND="eventlab", HBF_EVENTLAB_GPU_MSHRS="512",
+    case_env = dict(env, HBF_EVENTLAB_GPU_MSHRS="512",
                     HBF_EVENTLAB_PRELOAD_IMAGE="1", HBF_EVENTLAB_SEED_IMAGE="0",
                     HBF_EVENTLAB_DEVICE_CONFIG=str(backend_config),
                     HBF_EVENTLAB_IMAGE_PAGE_FILE=str(replay / "image-pages.txt"))

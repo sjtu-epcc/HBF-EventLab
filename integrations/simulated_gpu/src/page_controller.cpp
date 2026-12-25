@@ -113,7 +113,7 @@ void GpuPageController::finish(std::size_t i,bool success,const std::string& rea
     if(observer_)observer_(id,result.first->second);
 }
 void GpuPageController::flush_incomplete(Key key,const std::string& reason) {
-    const auto found=pages_.find(key);if(found==pages_.end()||found->second.backend||found->second.coverage.full())return;
+    const auto found=pages_.find(key);if(found==pages_.end()||found->second.backend||found->second.written.all())return;
     cancel(found->second.timer);auto waiters=found->second.waiters;pages_.erase(found);++stats_.incomplete_writes;
     for(auto i:waiters)finish(i,false,reason);
     wake();
@@ -130,7 +130,7 @@ bool GpuPageController::admit(std::size_t i) {
     if(r.op==Op::Read) {
         const auto write=pages_.find(write_key);
         if(write!=pages_.end()) {
-            if(!write->second.backend&&!write->second.coverage.full())
+            if(!write->second.backend&&!write->second.written.all())
                 flush_incomplete(write_key,"ReadAfterIncompleteWrite");
             return false;
         }
@@ -161,7 +161,7 @@ bool GpuPageController::admit(std::size_t i) {
         if(found==pages_.end()) {
             const auto address=r.op==Op::Read?key.first*4096+key.second*64:key.first*4096;
             const auto bytes=r.op==Op::Read?64:4096;
-            Page page{r.op,address,bytes,r.content,r.expected_content,{},hbf_sim_import::hbf_write_coverage_t{4096},{},{},false};
+            Page page{r.op,address,bytes,r.content,r.expected_content,{},{},{},{},false};
             found=pages_.emplace(key,std::move(page)).first;
             if(r.op==Op::Write)found->second.timer=schedule(Tick{checked_add(events_.now().value,config_.write_deadline.value)},
                 [this,key]{flush_incomplete(key,"IncompleteWriteDeadline");});
@@ -175,13 +175,23 @@ bool GpuPageController::admit(std::size_t i) {
     if(r.op==Op::Read)stats_.requested_read_bytes=checked_add(stats_.requested_read_bytes,r.bytes);
     else {
         auto& page=pages_.at(write_key);
-        unsigned added=0;
-        const auto& mask=record.trace.byte_mask;
-        const bool valid=mask.any()?page.coverage.add_mask((r.address.value-r.address.value%128)%4096,mask,&added)
-            :page.coverage.add(r.address.value%4096,static_cast<unsigned>(r.bytes),&added);
-        if(!valid)throw std::logic_error("write coverage overflow");
-        stats_.unique_write_bytes=checked_add(stats_.unique_write_bytes,added);
-        if(page.coverage.full()){page.ready=true;cancel(page.timer);}
+        // validate_request guarantees a single page. Mask bits refer to
+        // the aligned 128-byte GPU transaction, even for a sector request.
+        const auto offset = r.address.value % page.written.size();
+        const auto& mask = record.trace.byte_mask;
+        const auto before = page.written.count();
+        if (mask.any()) {
+            const auto base = offset - offset % mask.size();
+            for (std::size_t bit = 0; bit < mask.size(); ++bit)
+                if (mask[bit]) page.written.set(base + bit);
+        } else if (r.bytes == page.written.size()) {
+            page.written.set();
+        } else {
+            for (auto pos = offset; pos < offset + r.bytes; ++pos)
+                page.written.set(pos);
+        }
+        stats_.unique_write_bytes = checked_add(stats_.unique_write_bytes, page.written.count() - before);
+        if(page.written.all()){page.ready=true;cancel(page.timer);}
     }
     stats_.max_outstanding=std::max<std::uint64_t>(stats_.max_outstanding,outstanding_);
     stats_.max_mshrs=std::max<std::uint64_t>(stats_.max_mshrs,mshr_count());

@@ -3,10 +3,10 @@
 set -euo pipefail
 usage() {
   cat <<'HELP'
-Usage: bash capture.sh HBF_SIM_CHECKOUT NEW_OUTPUT_DIR [--steps N] [--compute-iters N]
+Usage: bash capture.sh ACCEL_SIM_CHECKOUT NEW_OUTPUT_DIR [--steps N] [--compute-iters N]
 
 Requires Linux, an NVIDIA GPU, CUDA Toolkit (nvcc + cuobjdump), Python 3.9+,
-xz, and the built NVBit tracer/postprocessor in the pinned HBF-Sim checkout.
+xz, and the built NVBit tracer/postprocessor in the pinned Accel-Sim checkout.
 Defaults: 16 read steps and 8192 compute iterations; one CTA of 128 threads.
 CUDA_VISIBLE_DEVICES selects the GPU (default: 0).
 CAPTURE_TIMEOUT_SECONDS sets each process timeout (default: 600).
@@ -48,9 +48,9 @@ out=$(realpath -m "$output_arg")
 # The pinned tracer/postprocessor builds unquoted shell commands internally.
 [[ $out =~ ^/[a-zA-Z0-9_./-]+$ && $sim =~ ^/[a-zA-Z0-9_./-]+$ ]] || fail 'Use paths containing only letters, digits, /, ., _, and - for the checkout and output'
 [[ ! -e $out && ! -L $out ]] || fail "Output already exists: $out"
-expected_revision=3415a3171d9312fac6a835bc1aa188f7aab685c0
+expected_revision=3016c658f810bdae9a14bf4534ee99e9945eedae
 revision=$(git -C "$sim" rev-parse HEAD)
-[[ $revision == "$expected_revision" ]] || fail "Expected HBF-Sim revision $expected_revision, found $revision"
+[[ $revision == "$expected_revision" ]] || fail "Expected Accel-Sim revision $expected_revision, found $revision"
 tracer="$sim/util/tracer_nvbit/tracer_tool/tracer_tool.so"
 postprocessor="$sim/util/tracer_nvbit/tracer_tool/traces-processing/post-traces-processing"
 [[ -f $tracer ]] || fail "Build the NVBit tracer first: missing $tracer"
@@ -65,8 +65,8 @@ cp "$here/latency_bench.cu" "$here/capture.sh" "$here/prepare_replay.py" "$here/
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 nvcc --version > "$out/nvcc-version.txt"
 if command -v nvidia-smi >/dev/null; then nvidia-smi > "$out/nvidia-smi.txt"; fi
-git -C "$sim" status --short > "$out/hbf-sim-status.txt"
-printf '%s\n' "$revision" > "$out/hbf-sim-revision.txt"
+git -C "$sim" status --short > "$out/accel-sim-status.txt"
+printf '%s\n' "$revision" > "$out/accel-sim-revision.txt"
 sha256sum "$tracer" "$postprocessor" > "$out/tool-sha256.txt"
 printf 'CUDA_VISIBLE_DEVICES=%s\nsteps=%s\ncompute_iterations=%s\nprocess_timeout_seconds=%s\n' \
   "$CUDA_VISIBLE_DEVICES" "$steps" "$compute_iters" "$capture_timeout" > "$out/settings.txt"

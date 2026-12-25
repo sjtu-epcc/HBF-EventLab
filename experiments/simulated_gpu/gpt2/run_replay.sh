@@ -16,7 +16,7 @@ mkdir -- "$5"
 RUN=$(realpath "$5")
 cp "$INI" "$RUN/backend-input.ini"
 cp "$GPU_CONFIG" "$RUN/gpgpusim.config"
-export HBF_BACKEND=eventlab HBF_EVENTLAB_DEVICE_CONFIG="$RUN/backend-input.ini"
+export HBF_EVENTLAB_DEVICE_CONFIG="$RUN/backend-input.ini"
 export HBF_EVENTLAB_IMAGE_PAGE_FILE="$IMAGE" HBF_EVENTLAB_PRELOAD_IMAGE=1 HBF_EVENTLAB_SEED_IMAGE=0
 export HBF_EVENTLAB_TRACE="$RUN/eventlab.csv"
 unset HBF_EVENTLAB_PAGES_PER_CHANNEL HBF_EVENTLAB_UCIE_GRADE HBF_EVENTLAB_BURST_WRITES
@@ -36,7 +36,7 @@ set +e
 timeout "${RUN_TIMEOUT:-120}" "$BIN" -config "$GPU_CONFIG" -trace "$TRACES" \
   -gpgpu_hbf_max_outstanding "$limit" \
   -gpgpu_hbf_channel_bw_gbps "${GPU_CHANNEL_BW_GBPS:-188}" \
-  -gpgpu_hbf_trace_file "$RUN/hbf.csv" -gpgpu_deadlock_detect 1 >"$RUN/run.log" 2>&1
+  -gpgpu_deadlock_detect 1 >"$RUN/run.log" 2>&1
 rc=$?
 set -e
 printf '%s\n' "$rc" >"$RUN/run.rc"

@@ -1,7 +1,6 @@
 #pragma once
 #include "hbf_eventlab/host/workload.hpp"
 #include "hbf_eventlab/host/host_driver.hpp"
-#include "write_coverage.hpp"
 #include <deque>
 #include <bitset>
 
@@ -51,7 +50,7 @@ private:
     struct Page {
         Op op;std::uint64_t address,bytes,content;std::optional<std::uint64_t> expected;
         std::vector<std::size_t> waiters;
-        hbf_sim_import::hbf_write_coverage_t coverage{4096};
+        std::bitset<4096> written;
         std::optional<GlobalRequestId> backend;
         std::optional<EventId> timer;
         bool ready=false;

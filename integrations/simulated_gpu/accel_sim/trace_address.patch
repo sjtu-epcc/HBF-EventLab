@@ -1,0 +1,35 @@
+--- a/gpu-simulator/trace-driven/trace_driven.cc
++++ b/gpu-simulator/trace-driven/trace_driven.cc
+@@ -331,9 +331,9 @@
+       // resolve generic loads
+       if (kernel_trace_info->shmem_base_addr == 0 ||
+           kernel_trace_info->local_base_addr == 0) {
+-        // shmem and local addresses are not set
+-        // assume all the mem reqs are shared by default
+-        space.set_type(shared_space);
++        // For generic LD/ST without region metadata, keep addresses routable.
++        cache_op = CACHE_ALL;
++        space.set_type(global_space);
+       } else {
+         // check the first active address
+         for (unsigned i = 0; i < warp_size(); ++i)
+--- a/gpu-simulator/trace-driven/Makefile
++++ b/gpu-simulator/trace-driven/Makefile
+@@ -55,4 +55,7 @@
+ trace-driven:$(OBJS)
+
++# Trace code embeds GPU classes whose layout changes with the adapter.
++$(OBJS): $(GPGPUSIM_ROOT)/src/gpgpu-sim/gpu-sim.h $(GPGPUSIM_ROOT)/src/gpgpu-sim/shader.h
++
+ $(BUILD_DIR)/%.o: %.cc
+ 	$(CXX) $(OPTFLAGS) $(CXXFLAGS) -I$(CUDA_INSTALL_PATH)/include -I. -I$(GPGPUSIM_ROOT)/libcuda -I$(GPGPUSIM_ROOT)/src -c $*.cc -o $(BUILD_DIR)/$*.o
+--- a/gpu-simulator/trace-parser/Makefile
++++ b/gpu-simulator/trace-parser/Makefile
+@@ -55,4 +55,7 @@
+ trace-parser:$(OBJS)
+
++# Trace code embeds GPU classes whose layout changes with the adapter.
++$(OBJS): $(GPGPUSIM_ROOT)/src/gpgpu-sim/gpu-sim.h $(GPGPUSIM_ROOT)/src/gpgpu-sim/shader.h
++
+ $(BUILD_DIR)/%.o: %.cc
+ 	$(CXX) $(OPTFLAGS) $(CXXFLAGS) -I$(CUDA_INSTALL_PATH)/include -I. -I$(GPGPUSIM_ROOT)/libcuda -I$(GPGPUSIM_ROOT)/src -c $*.cc -o $(BUILD_DIR)/$*.o

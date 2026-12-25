@@ -1,7 +1,7 @@
 add_library(hbf_eventlab_simulated_gpu src/page_controller.cpp)
 add_library(HBFEventLab::simulated_gpu ALIAS hbf_eventlab_simulated_gpu)
 target_link_libraries(hbf_eventlab_simulated_gpu PUBLIC HBFEventLab::core)
-target_include_directories(hbf_eventlab_simulated_gpu PUBLIC include third_party/hbf_sim)
+target_include_directories(hbf_eventlab_simulated_gpu PUBLIC include)
 
 if(BUILD_TESTING)
     add_executable(gpu_tokensim_latency_tests tests/tokensim_latency.cpp)
@@ -10,7 +10,7 @@ if(BUILD_TESTING)
 
     add_executable(gpu_incremental_tests tests/gpu_incremental.cpp)
     target_link_libraries(gpu_incremental_tests PRIVATE HBFEventLab::simulated_gpu)
-    foreach(scenario backpressure recovery partial too_large streaming cross_unit retire_history
+    foreach(scenario layout masked_write backpressure recovery partial too_large streaming cross_unit retire_history
             burst_backpressure burst_recovery burst_partial burst_too_large burst_streaming burst_cross_unit)
         add_test(NAME gpu_incremental_${scenario} COMMAND gpu_incremental_tests ${scenario})
         set_tests_properties(gpu_incremental_${scenario} PROPERTIES TIMEOUT 30)

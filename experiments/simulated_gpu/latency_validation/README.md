@@ -61,12 +61,12 @@ parallel 同时引入读请求并行和计算重叠；单凭两组总耗时不�
 - CUDA Toolkit，`nvcc` 和 `cuobjdump` 能在 PATH 中找到。项目固定版本推荐
   CUDA 11/12 环境；`nvidia-smi` 上显示的 CUDA Version 不能证明 Toolkit 已安装。
 - Bash、Python 3.9+、Git、xz、GNU coreutils（timeout、realpath、sha256sum）。
-- 已准备好的 [HBF-Sim 固定版本](https://github.com/jager197/accel-sim-hbf/tree/3415a3171d9312fac6a835bc1aa188f7aab685c0)，
-  HEAD 为 `3415a3171d9312fac6a835bc1aa188f7aab685c0`，并编译好它的
+- 已准备好的 [Accel-Sim 固定版本](https://github.com/accel-sim/accel-sim-framework/tree/3016c658f810bdae9a14bf4534ee99e9945eedae)，
+  HEAD 为 `3016c658f810bdae9a14bf4534ee99e9945eedae`，并编译好它的
   `util/tracer_nvbit/tracer_tool/tracer_tool.so` 和
   `util/tracer_nvbit/tracer_tool/traces-processing/post-traces-processing`。
   此处不要求构建 GPU 模拟器本体。安装采集器可参照该版本的
-  [tracer 说明](https://github.com/jager197/accel-sim-hbf/blob/3415a3171d9312fac6a835bc1aa188f7aab685c0/util/tracer_nvbit/README.md)。
+  [tracer 说明](https://github.com/accel-sim/accel-sim-framework/blob/3016c658f810bdae9a14bf4534ee99e9945eedae/util/tracer_nvbit/README.md)。
 
 优先在原来的 A100 采集环境运行。使用 Ada 时也固定生成 SM80 cubin，不附加
 PTX 供驱动另行 JIT；程序和 trace 检查都要求实际 binary version 为 80。
@@ -88,7 +88,7 @@ checkout 和输出路径只能包含英文字母、数字、斜杠、点、下�
 
 ```sh
 CUDA_VISIBLE_DEVICES=0 bash capture.sh \
-  /path/to/accel-sim-hbf \
+  /path/to/accel-sim-framework \
   /path/to/new-latency-capture
 ```
 
@@ -102,7 +102,7 @@ CUDA_VISIBLE_DEVICES=0 bash capture.sh \
 
 ```sh
 CUDA_VISIBLE_DEVICES=0 bash capture.sh \
-  /path/to/accel-sim-hbf \
+  /path/to/accel-sim-framework \
   /path/to/new-latency-smoke --steps 4 --compute-iters 128
 ```
 
@@ -155,6 +155,8 @@ python3 prepare_replay.py \
 
 从仓库根目录运行。先按 [模拟 GPU 集成说明](../../../integrations/simulated_gpu/README.md)
 构建固定版本的 Accel-Sim。在采集机准备 NVBit 1.7.6，再分别采集默认计算量和零计算对照。
+回放使用[官方 Accel-Sim 构建步骤](../../../integrations/simulated_gpu/README.md#build-the-linux-accel-sim-executable)生成的模拟器。
+
 本次在 RTX 6000 Ada、驱动 595.99.02、CUDA 13.2 上采到实际 binary version 80
 的四份 trace。采集和回放也可以分开在两台机器上执行。
 

@@ -3,7 +3,7 @@
 #include "hbf_eventlab_bridge.h"
 #include "gpu-sim.h"
 #include "mem_fetch.h"
-#include "hbf_system.h"
+
 #include "hbf_eventlab/gpu/page_controller.hpp"
 #include "hbf_eventlab/gpu/page_interleaver.hpp"
 #include "hbf_eventlab/runtime/device_driver.hpp"
@@ -94,6 +94,7 @@ struct hbf_eventlab_bridge_t::implementation {
   const memory_config *config;
   gpgpu_sim *gpu;
   unsigned stacks,channels,total_channels;
+  const GpuChannelLayout layout{config->hbf_size, stacks, channels, config->hbf_stack_map, config->hbf_placement_mode};
   std::uint64_t pages_per_channel,limit,next_id=0,next_content=0;
   std::uint64_t admitted=0,returned=0,completed=0,failed=0,image_pages=0,seeded_pages=0;
   std::uint64_t max_owned=0,max_return_queue=0,sector_requests=0;
@@ -141,7 +142,8 @@ struct hbf_eventlab_bridge_t::implementation {
       limit(c->hbf_max_outstanding) {
     if(!stacks||!channels||total_channels>16||c->hbf_page_size!=4096||!limit)
       throw std::invalid_argument("EventLab bridge requires 4KiB pages, 1..16 total channels, 1..65536 resident pages/channel");
-    if(c->hbf_placement_mode==2)throw std::invalid_argument("explicit upstream placement table is not supported by EventLab bridge");
+    if(c->hbf_base_addr % 4096 || c->hbf_read_mode > 1 || c->hbf_l2_policy > 1)
+      throw std::invalid_argument("invalid EventLab address, read mode or L2 policy");
     const char* path=std::getenv("HBF_EVENTLAB_DEVICE_CONFIG");
     const char* source=path ? path : "embedded-R2";
     // Backend settings have exactly one authority. Legacy overrides must be
@@ -369,10 +371,7 @@ struct hbf_eventlab_bridge_t::implementation {
   }
   Mapping& map_page(std::uint64_t page) {
     const auto found=mapping.find(page);if(found!=mapping.end())return found->second;
-    const auto location=hbf_system_t::map_relative_address(page*4096,config->hbf_size,4096,stacks,config->hbf_stack_map);
-    const auto per_stack_pages=config->hbf_size/4096/stacks;
-    const unsigned channel=location.stack*channels+
-      hbf_sim_import::hbf_page_to_channel(channels,config->hbf_placement_mode,location.local_page,per_stack_pages);
+    const unsigned channel = layout.channel(page, config->hbf_route_all);
     auto& next=next_slot.at(channel);
     if(next>=pages_per_channel)throw std::runtime_error("EventLab sparse residency capacity exceeded; no address wrapping");
     const auto address=checked_mul(checked_add(checked_mul(next++,total_channels),channel),4096);
@@ -380,7 +379,7 @@ struct hbf_eventlab_bridge_t::implementation {
   }
   std::uint64_t logical(mem_fetch *mf) const {
     if(mf->isatomic())throw std::invalid_argument("EventLab bridge does not support GPU atomics");
-    return hbf_system_t::logical_address_for_mapping(mf->get_addr(),config->hbf_base_addr,config->hbf_route_all);
+    return config->hbf_route_all ? mf->get_addr() : mf->get_addr() - config->hbf_base_addr;
   }
   void log(const char *event,GlobalRequestId id,mem_fetch *mf,Tick at) {
     if(trace)trace<<event<<','<<id.value<<','<<mf->get_sub_partition_id()<<','<<at.value<<','
@@ -389,7 +388,7 @@ struct hbf_eventlab_bridge_t::implementation {
   void push(mem_fetch *mf) {
     if(owned.size()>=limit)throw std::logic_error("GPU admission exceeded bridge ownership limit");
     const auto relative=logical(mf),page=relative/4096;
-    if(!config->hbf_route_all&&relative>=config->hbf_size)throw std::invalid_argument("GPU HBF address outside capacity");
+    if(!config->hbf_route_all && relative>=config->hbf_size)throw std::invalid_argument("GPU HBF address outside capacity");
     if (tokensim) {
       if (mf->is_write() || !tokensim_image.count(page) ||
           !mf->get_data_size() || mf->get_data_size() > 4096 - relative % 4096)
@@ -534,5 +533,4 @@ void hbf_eventlab_bridge_t::push(mem_fetch *mf){if(!state->diag_enabled){state->
 void hbf_eventlab_bridge_t::advance(double seconds){if(!state->diag_enabled){state->advance(seconds);return;}const auto t=implementation::DiagClock::now();state->advance(seconds);state->diag_advance_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(implementation::DiagClock::now()-t).count();state->diagnostic_periodic();}
 mem_fetch *hbf_eventlab_bridge_t::pop_return_for(unsigned source){if(!state->diag_enabled)return state->pop(source);const auto t=implementation::DiagClock::now();auto* r=state->pop(source);state->diag_pop_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(implementation::DiagClock::now()-t).count();return r;}
 bool hbf_eventlab_bridge_t::busy()const{if(!state->diag_enabled)return state->busy();const auto t=implementation::DiagClock::now();const bool r=state->busy();state->diag_busy_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(implementation::DiagClock::now()-t).count();return r;}
-unsigned hbf_eventlab_bridge_t::channels_per_stack()const{return state->channels;}
 void hbf_eventlab_bridge_t::print_stat(FILE *fp){state->print(fp);}

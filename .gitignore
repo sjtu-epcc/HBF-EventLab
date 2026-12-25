@@ -1,6 +1,6 @@
 # 构建产物与本机IDE文件
 /build*/
-/.local-hbf-sim/
+/.local-*-sim/
 /.vs/
 /out/
 *.user

@@ -29,6 +29,40 @@ int main(int argc,char** argv){try{
     if(burst)mode=mode.substr(6);
     Fixture f(mode=="too_large"?63:64,burst);
     GpuControllerConfiguration config;config.issue_width=8;config.issue_limit=64;config.sector_requests=true;
+    if (mode == "layout") {
+        // Two stacks, two lanes each, four pages per lane.
+        const GpuChannelLayout striped(16*4096, 2, 2, 0, 0);
+        const GpuChannelLayout split(16*4096, 2, 2, 1, 1);
+        const GpuChannelLayout mixed(16*4096, 2, 2, 0, 1);
+        const GpuPageInterleaver contiguous(4, 4*4096, GpuPagePlacement::Contiguous);
+        for (unsigned page = 0; page < 16; ++page) {
+            check(striped.channel(page) == 2*(page%2) + (page/2)%2, "striped channel");
+            check(split.channel(page) == page/4, "contiguous channel");
+            check(mixed.channel(page) == 2*(page%2) + page/8, "mixed channel");
+            const auto addr = contiguous.map(GlobalByteAddress{page*4096+7});
+            check(addr.channel == page/4 && addr.local.value == (page%4)*4096+7, "local address");
+        }
+        check(split.channel(17, true) == 2, "route-all stripe");
+        bool rejected = false;
+        try { split.channel(16); } catch (const std::out_of_range&) { rejected = true; }
+        check(rejected, "outside aperture");
+        return 0;
+    }
+    if (mode == "masked_write") {
+        auto masked = request(2, Op::Write, 4064, 32);
+        for (unsigned bit = 96; bit < 128; ++bit) masked.byte_mask.set(bit);
+        auto repeat = masked;
+        repeat.request.id = GlobalRequestId{3};
+        GpuPageController gpu(f.host, f.events, {
+            request(1, Op::Write, 0, 4032), masked, repeat, request(4, Op::Write, 4032, 32)
+        }, config);
+        f.start(gpu);
+        f.drain(gpu);
+        check(gpu.success() && gpu.statistics().completed == 4 &&
+              gpu.statistics().unique_write_bytes == 4096 && gpu.statistics().page_writes == 1,
+              "overlapping masks must complete exactly one page");
+        return 0;
+    }
     if(mode=="recovery")f.device.set_program_outcome([failed=false](const ProgramOperation&)mutable{
         if(!failed){failed=true;return ProgramOutcome::FailedReusable;}return ProgramOutcome::Success;
     });

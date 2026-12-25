@@ -1,227 +1,260 @@
-diff --git a/Makefile b/Makefile
-index 35457c9..11f6432 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -149,11 +149,11 @@ $(SIM_LIB_DIR)/libcudart.so: makedirs $(LIBS) cudalib
- 			$(SIM_OBJ_FILES_DIR)/cuda-sim/*.o \
- 			$(SIM_OBJ_FILES_DIR)/cuda-sim/decuda_pred_table/*.o \
- 			$(SIM_OBJ_FILES_DIR)/gpgpu-sim/*.o \
+@@ -152,5 +152,5 @@
  			$(SIM_OBJ_FILES_DIR)/$(INTERSIM)/*.o \
  			$(SIM_OBJ_FILES_DIR)/*.o -lm -lz -lGL -pthread \
 -			$(MCPAT) \
 +			$(MCPAT) $(HBF_EVENTLAB_LIBRARY) \
  			-o $(SIM_LIB_DIR)/libcudart.so
  	if [ ! -f $(SIM_LIB_DIR)/libcudart.so.2 ]; then ln -s libcudart.so $(SIM_LIB_DIR)/libcudart.so.2; fi
- 	if [ ! -f $(SIM_LIB_DIR)/libcudart.so.3 ]; then ln -s libcudart.so $(SIM_LIB_DIR)/libcudart.so.3; fi
- 	if [ ! -f $(SIM_LIB_DIR)/libcudart.so.4 ]; then ln -s libcudart.so $(SIM_LIB_DIR)/libcudart.so.4; fi
- 	if [ ! -f $(SIM_LIB_DIR)/libcudart.so.5.0 ]; then ln -s libcudart.so $(SIM_LIB_DIR)/libcudart.so.5.0; fi
-diff --git a/src/gpgpu-sim/Makefile b/src/gpgpu-sim/Makefile
-index 7767fc8..5a7a0b9 100644
 --- a/src/gpgpu-sim/Makefile
 +++ b/src/gpgpu-sim/Makefile
-@@ -90,10 +90,12 @@ depend:
+@@ -90,4 +90,6 @@
  	makedepend -f$(OUTPUT_DIR)/Makefile.makedepend -p$(OUTPUT_DIR)/ $(CSRCS) 2> /dev/null
- 
+
++$(OUTPUT_DIR)/hbf_eventlab_bridge.$(OEXT): CXXFLAGS += -std=c++17 -I$(HBF_EVENTLAB_ROOT)/include -I$(HBF_EVENTLAB_ROOT)/integrations/simulated_gpu/include
++
  $(OUTPUT_DIR)/%.$(OEXT): %.cc
  	$(CPP) $(OPTFLAGS) $(CXXFLAGS) $(POWER_FLAGS) -o $(OUTPUT_DIR)/$*.$(OEXT) -c $*.cc
- 
-+$(OUTPUT_DIR)/hbf_eventlab_bridge.$(OEXT): CXXFLAGS += -std=c++17 -I$(HBF_EVENTLAB_ROOT)/include -I$(HBF_EVENTLAB_ROOT)/integrations/simulated_gpu/include -I$(HBF_EVENTLAB_ROOT)/integrations/simulated_gpu/third_party/hbf_sim
+--- a/src/gpgpu-sim/gpu-sim.h
++++ b/src/gpgpu-sim/gpu-sim.h
+@@ -38,4 +38,6 @@
+ #include <iostream>
+ #include <list>
++#include <memory>
++#include "hbf_eventlab_bridge.h"
+ #include "../abstract_hardware_model.h"
+ #include "../option_parser.h"
+@@ -400,4 +402,27 @@
+   unsigned write_low_watermark;
+   bool m_perf_sim_memcpy;
++  bool hbf_enabled;
++  unsigned long long hbf_base_addr;
++  unsigned long long hbf_size;
++  bool hbf_route_all;
++  unsigned hbf_num_stacks;
++  unsigned hbf_num_channels;
++  unsigned hbf_placement_mode;
++  unsigned hbf_stack_map;
++  unsigned hbf_page_size;
++  unsigned hbf_channel_bw_gbps;
++  unsigned hbf_max_outstanding;
++  unsigned hbf_write_buffer_entries;
++  unsigned hbf_write_agg_timeout;
++  bool hbf_mshr_enabled;
++  unsigned hbf_l2_policy;
++  unsigned hbf_read_mode;
++  unsigned hbf_read_agg_window;
 +
- clean:
- 	rm -f *.o core *~ *.a 
- 	rm -f Makefile.makedepend Makefile.makedepend.bak
- 
- $(OUTPUT_DIR)/option_parser.$(OEXT): option_parser.h
-diff --git a/src/gpgpu-sim/gpu-sim.cc b/src/gpgpu-sim/gpu-sim.cc
-index eb180e5..62c0033 100644
++  bool uses_eventlab(unsigned long long address) const {
++    return hbf_enabled && (hbf_route_all ||
++        (address >= hbf_base_addr && address - hbf_base_addr < hbf_size));
++  }
++
+   bool simple_dram_model;
+   bool SST_mode;
+@@ -444,4 +469,5 @@
+     m_valid = true;
+   }
++  double get_dram_freq() const { return dram_freq; }
+   unsigned get_core_freq() const { return core_freq; }
+   unsigned num_shader() const { return m_shader_config.num_shader(); }
+@@ -689,4 +715,6 @@
+   ///// data /////
+   class simt_core_cluster **m_cluster;
++  std::unique_ptr<hbf_eventlab_bridge_t> eventlab;
++  unsigned first_partition = 0;
+   class memory_partition_unit **m_memory_partition_unit;
+   class memory_sub_partition **m_memory_sub_partition;
 --- a/src/gpgpu-sim/gpu-sim.cc
 +++ b/src/gpgpu-sim/gpu-sim.cc
-@@ -2203,11 +2203,11 @@ void gpgpu_sim::cycle() {
-     // Clock every HBF stack exactly once, then let memory partitions drain and
-     // inject in a GPU-wide rotating order.  Advance the cursor only after an
-     // actual admission so periodic device service cannot phase-lock priority.
-     if (m_memory_config->hbf_enabled && m_hbf_system &&
-         m_memory_config->m_n_mem > 0) {
--      if (m_hbf_system->busy()) m_hbf_system->cycle();
-+      m_hbf_system->cycle_at(dram_time - m_config.dram_period);
-       const unsigned partition_count = m_memory_config->m_n_mem;
-       const unsigned start = m_hbf_partition_rr_next % partition_count;
-       bool admitted = false;
-       unsigned last_admitted = start;
-       for (unsigned offset = 0; offset < partition_count; ++offset) {
-diff --git a/src/gpgpu-sim/hbf_system.cc b/src/gpgpu-sim/hbf_system.cc
-index ec48f05..2150ff1 100644
---- a/src/gpgpu-sim/hbf_system.cc
-+++ b/src/gpgpu-sim/hbf_system.cc
-@@ -1,18 +1,22 @@
- #include "hbf_system.h"
- 
- #include <assert.h>
- #include <limits.h>
- #include <stdlib.h>
-+#include <stdexcept>
-+#include <string>
- 
- #include "gpu-sim.h"
- #include "hbf_cube.h"
+@@ -52,4 +52,5 @@
+ #include "icnt_wrapper.h"
+ #include "l2cache.h"
 +#include "hbf_eventlab_bridge.h"
- #include "mem_fetch.h"
- 
- hbf_system_t::hbf_system_t(const memory_config *config,
-                            memory_stats_t *stats, gpgpu_sim *gpu)
-     : m_config(config),
-+      m_eventlab(NULL),
-       m_num_stacks(config->hbf_num_stacks > 0 ? config->hbf_num_stacks : 1),
-       m_stack_map(config->hbf_stack_map == 1 ? 1 : 0),
-       m_rewrite_addresses(m_num_stacks > 1 || config->hbf_route_all),
-       m_total_capacity(config->hbf_size),
-       m_stack_capacity(config->hbf_size / m_num_stacks) {
-@@ -32,20 +36,29 @@ hbf_system_t::hbf_system_t(const memory_config *config,
-             "HBF: explicit page,channel placement tables do not encode a "
-             "stack; use stack_map 0/1 for multi-stack runs\n");
-     exit(1);
-   }
- 
-+  const char *backend = getenv("HBF_BACKEND");
-+  if (backend && std::string(backend) == "eventlab") {
-+    m_eventlab = new hbf_eventlab_bridge_t(config, gpu);
-+    return;
-+  }
-+  if (backend && std::string(backend) != "upstream")
-+    throw std::invalid_argument("unknown HBF_BACKEND");
+ #include "shader.h"
+ #include "stat-tool.h"
+@@ -320,4 +321,57 @@
+   option_parser_register(opp, "-icnt_flit_size", OPT_UINT32, &icnt_flit_size,
+                          "icnt_flit_size", "32");
++  option_parser_register(opp, "-gpgpu_hbf_enabled", OPT_BOOL,
++                         &hbf_enabled, "EventLab enabled", "0");
++  option_parser_register(opp, "-gpgpu_hbf_base_addr", OPT_UINT64,
++                         &hbf_base_addr, "EventLab base addr", "274877906944");
++  option_parser_register(opp, "-gpgpu_hbf_size", OPT_UINT64,
++                         &hbf_size, "EventLab size", "549755813888");
++  option_parser_register(opp, "-gpgpu_hbf_route_all", OPT_BOOL,
++                         &hbf_route_all, "EventLab route all", "0");
++  option_parser_register(opp, "-gpgpu_hbf_num_stacks", OPT_UINT32,
++                         &hbf_num_stacks, "EventLab num stacks", "1");
++  option_parser_register(opp, "-gpgpu_hbf_num_channels", OPT_UINT32,
++                         &hbf_num_channels, "EventLab num channels", "16");
++  option_parser_register(opp, "-gpgpu_hbf_placement_mode", OPT_UINT32,
++                         &hbf_placement_mode, "EventLab placement mode", "0");
++  option_parser_register(opp, "-gpgpu_hbf_stack_map", OPT_UINT32,
++                         &hbf_stack_map, "EventLab stack map", "0");
++  option_parser_register(opp, "-gpgpu_hbf_page_size", OPT_UINT32,
++                         &hbf_page_size, "EventLab page size", "4096");
++  option_parser_register(opp, "-gpgpu_hbf_channel_bw_gbps", OPT_UINT32,
++                         &hbf_channel_bw_gbps, "EventLab channel bw gbps", "188");
++  option_parser_register(opp, "-gpgpu_hbf_max_outstanding", OPT_UINT32,
++                         &hbf_max_outstanding, "EventLab max outstanding", "4096");
++  option_parser_register(opp, "-gpgpu_hbf_write_buffer_entries", OPT_UINT32,
++                         &hbf_write_buffer_entries, "EventLab write buffer entries", "32");
++  option_parser_register(opp, "-gpgpu_hbf_write_agg_timeout", OPT_UINT32,
++                         &hbf_write_agg_timeout, "EventLab write agg timeout", "1000");
++  option_parser_register(opp, "-gpgpu_hbf_mshr_enabled", OPT_BOOL,
++                         &hbf_mshr_enabled, "EventLab mshr enabled", "1");
++  option_parser_register(opp, "-gpgpu_hbf_read_mode", OPT_UINT32,
++                         &hbf_read_mode, "EventLab read mode", "0");
++  option_parser_register(opp, "-gpgpu_hbf_read_agg_window", OPT_UINT32,
++                         &hbf_read_agg_window, "EventLab read agg window", "0");
++  option_parser_register(opp, "-gpgpu_hbf_l2_policy", OPT_UINT32,
++                         &hbf_l2_policy, "EventLab L2 bypass (0) or cache (1)", "0");
 +
-   m_stacks.reserve(m_num_stacks);
-   m_routed_requests.assign(m_num_stacks, 0);
-   m_completed_requests.assign(m_num_stacks, 0);
-   for (unsigned stack = 0; stack < m_num_stacks; ++stack) {
-     m_stacks.push_back(new hbf_cube_t(config, stats, gpu, stack,
-                                       m_num_stacks, m_stack_capacity));
-   }
- }
- 
- hbf_system_t::~hbf_system_t() {
-+  delete m_eventlab;
-   // Outstanding requests are still simulator-owned.  Restore their externally
-   // visible addresses before releasing device metadata.
-   for (auto &entry : m_original_addresses)
-     entry.first->set_addr(entry.second);
-   m_original_addresses.clear();
-@@ -60,16 +73,21 @@ hbf_stack_location_t hbf_system_t::locate(
-                               m_config->hbf_page_size, m_num_stacks,
-                               m_stack_map);
- }
- 
- bool hbf_system_t::full(unsigned long long address, bool is_write) const {
-+  if (m_eventlab) return m_eventlab->full();
-   hbf_stack_location_t location = locate(address);
-   assert(location.stack < m_stacks.size());
-   return m_stacks[location.stack]->full(is_write);
- }
- 
- void hbf_system_t::push(mem_fetch *request) {
-+  if (m_eventlab) {
-+    m_eventlab->push(request);
-+    return;
++  // Keep archived replay configs readable. Device timing and policy live in
++  // the EventLab INI. Do not silently accept arbitrary unknown GPU options.
++  static const char *archived[] = {
++      "latency", "use_phase2", "num_subarrays", "max_active", "tR", "tPROG",
++      "tBERS", "ftl_enabled", "overprovisioning", "wear_leveling_enabled",
++      "allow_non_ocp_channels", "channel_map", "channel_map_file",
++      "max_outstanding_writes", "media_mode", "blocks_per_zone",
++      "zone_remap_enabled", "zone_remap_threshold", "page_buffers", "scheduler",
++      "write_drain_high", "write_drain_maxwait", "buffer_hit_latency",
++      "cache_entries", "cache_hit_latency", "buffer_enabled", "read_agg_threshold",
++      "write_timeout_policy", "trace_file", "trace_level"};
++  static char *ignored[sizeof(archived) / sizeof(*archived)];
++  unsigned index = 0;
++  for (const auto *key : archived) {
++    const std::string name = std::string("-gpgpu_hbf_") + key;
++    option_parser_register(opp, name.c_str(), OPT_CSTR, &ignored[index++],
++                           "Archived setting (ignored by EventLab)", NULL);
 +  }
-   assert(request != NULL);
-   hbf_stack_location_t location = locate(request->get_addr());
-   assert(location.stack < m_stacks.size());
- 
-   if (m_rewrite_addresses) {
-@@ -91,20 +109,29 @@ void hbf_system_t::push(mem_fetch *request) {
- 
- void hbf_system_t::cycle() {
-   for (hbf_cube_t *stack : m_stacks) stack->cycle();
- }
- 
-+void hbf_system_t::cycle_at(double dram_time_seconds) {
-+  if (m_eventlab)
-+    m_eventlab->advance(dram_time_seconds);
-+  else if (busy())
-+    cycle();
+   // SST mode activate
+   option_parser_register(opp, "-SST_mode", OPT_BOOL, &SST_mode, "SST mode",
+@@ -1018,4 +1072,6 @@
+   // TODO: somehow move this logic to the sst_gpgpu_sim constructor?
+   if (!m_config.is_SST_mode()) {
++    if (m_memory_config->hbf_enabled)
++      eventlab.reset(new hbf_eventlab_bridge_t(m_memory_config, this));
+     // Init memory if not in SST mode
+     m_memory_partition_unit =
+@@ -1163,4 +1219,5 @@
+     if (m_memory_partition_unit[i]->busy() > 0) return true;
+   ;
++  if (eventlab && eventlab->busy()) return true;
+   if (icnt_busy()) return true;
+   if (get_more_cta_left()) return true;
+@@ -1449,4 +1506,5 @@
+ void gpgpu_sim::gpu_print_stat(unsigned long long streamID) {
+   FILE *statfout = stdout;
++  if (eventlab) eventlab->print_stat(statfout);
+
+   std::string kernel_info_str = executed_kernel_info_string();
+@@ -2006,4 +2064,15 @@
+
+   if (clock_mask & DRAM) {
++    if (eventlab) {
++      eventlab->advance(dram_time - m_config.dram_period);
++      const unsigned count = m_memory_config->m_n_mem;
++      const unsigned start = first_partition;
++      for (unsigned n = 0; n < count; ++n) {
++        const unsigned id = (start + n) % count;
++        if (m_memory_partition_unit[id]->service_eventlab(*eventlab))
++          first_partition = (id + 1) % count;
++      }
++      // Keep the cursor unchanged when no partition issued.
++    }
+     for (unsigned i = 0; i < m_memory_config->m_n_mem; i++) {
+       if (m_memory_config->simple_dram_model)
+--- a/src/gpgpu-sim/l2cache.h
++++ b/src/gpgpu-sim/l2cache.h
+@@ -77,4 +77,5 @@
+                         class memory_stats_t *stats, class gpgpu_sim *gpu);
+   ~memory_partition_unit();
++  bool service_eventlab(class hbf_eventlab_bridge_t &bridge);
+
+   bool busy() const;
+--- a/src/gpgpu-sim/l2cache.cc
++++ b/src/gpgpu-sim/l2cache.cc
+@@ -43,4 +43,5 @@
+ #include "gpu-cache.h"
+ #include "gpu-sim.h"
++#include "hbf_eventlab_bridge.h"
+ #include "histogram.h"
+ #include "l2cache.h"
+@@ -232,4 +233,42 @@
+   return (global_sub_partition_id -
+           m_id * m_config->m_n_sub_partition_per_memory_channel);
 +}
 +
- void hbf_system_t::restore_address(mem_fetch *request) {
-   if (!m_rewrite_addresses || request == NULL) return;
-   auto original = m_original_addresses.find(request);
-   assert(original != m_original_addresses.end() &&
-          "HBF completion has no saved GPU address");
-   request->set_addr(original->second);
-   m_original_addresses.erase(original);
- }
- 
- mem_fetch *hbf_system_t::pop_return_for(unsigned global_subpartition_id) {
-+  if (m_eventlab)
-+    return m_eventlab->pop_return_for(global_subpartition_id);
-   unsigned &next = m_return_rr_next[global_subpartition_id];
-   if (next >= m_num_stacks) next = 0;
-   for (unsigned checked = 0; checked < m_num_stacks; ++checked) {
-     unsigned stack = (next + checked) % m_num_stacks;
-     mem_fetch *request =
-@@ -117,20 +144,26 @@ mem_fetch *hbf_system_t::pop_return_for(unsigned global_subpartition_id) {
-   }
-   return NULL;
- }
- 
- bool hbf_system_t::busy() const {
-+  if (m_eventlab) return m_eventlab->busy();
-   for (const hbf_cube_t *stack : m_stacks)
-     if (stack->busy()) return true;
-   return !m_original_addresses.empty();
- }
- 
- unsigned hbf_system_t::channels_per_stack() const {
-+  if (m_eventlab) return m_eventlab->channels_per_stack();
-   return m_stacks.empty() ? 0 : m_stacks.front()->num_channels();
- }
- 
- void hbf_system_t::print_stat(FILE *fp) {
-+  if (m_eventlab) {
-+    m_eventlab->print_stat(fp);
-+    return;
++// One response per subpartition and one admission per partition per tick.
++// Share DRAM credits so blocked return queues backpressure both paths.
++bool memory_partition_unit::service_eventlab(hbf_eventlab_bridge_t &bridge) {
++  const unsigned width = m_config->m_n_sub_partition_per_memory_channel;
++  const auto now = m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle;
++  for (unsigned lane = 0; lane < width; ++lane) {
++    auto *port = m_sub_partition[lane];
++    if (port->dram_L2_queue_full()) continue;
++    auto *response = bridge.pop_return_for(port->get_id());
++    if (!response) continue;
++    const auto kind = response->get_access_type();
++    if (kind == L2_WRBK_ACC || kind == L1_WRBK_ACC) {
++      set_done(response);
++      delete response;
++    } else {
++      response->set_status(IN_PARTITION_DRAM_TO_L2_QUEUE, now);
++      port->dram_L2_queue_push(response);
++      m_arbitration_metadata.return_credit(lane);
++    }
 +  }
-   fprintf(fp, "\n========= HBF System Statistics =========\n");
-   fprintf(fp, "HBF Stacks:             %u\n", m_num_stacks);
-   fprintf(fp, "HBF Stack Map:          %s\n",
-           m_stack_map == 1 ? "contiguous" : "page-interleave");
-   fprintf(fp, "HBF Total Capacity:     %llu bytes\n", m_total_capacity);
-diff --git a/src/gpgpu-sim/hbf_system.h b/src/gpgpu-sim/hbf_system.h
-index 3d7f584..b6cc86b 100644
---- a/src/gpgpu-sim/hbf_system.h
-+++ b/src/gpgpu-sim/hbf_system.h
-@@ -12,10 +12,11 @@
- #include <stdio.h>
- #include <vector>
- 
- class gpgpu_sim;
- class hbf_cube_t;
-+class hbf_eventlab_bridge_t;
- class mem_fetch;
- class memory_config;
- class memory_stats_t;
- 
- struct hbf_stack_location_t {
-@@ -37,10 +38,11 @@ class hbf_system_t {
-   ~hbf_system_t();
- 
-   bool full(unsigned long long address, bool is_write) const;
-   void push(mem_fetch *request);
-   void cycle();
-+  void cycle_at(double dram_time_seconds);
-   mem_fetch *pop_return_for(unsigned global_subpartition_id);
- 
-   bool busy() const;
-   unsigned num_stacks() const { return m_num_stacks; }
-   unsigned channels_per_stack() const;
-@@ -104,10 +106,11 @@ class hbf_system_t {
-  private:
-   hbf_stack_location_t locate(unsigned long long address) const;
-   void restore_address(mem_fetch *request);
- 
-   const memory_config *m_config;
-+  hbf_eventlab_bridge_t *m_eventlab;
-   std::vector<hbf_cube_t *> m_stacks;
-   std::vector<unsigned long long> m_routed_requests;
-   std::vector<unsigned long long> m_completed_requests;
-   std::map<unsigned, unsigned> m_return_rr_next;
-   std::map<mem_fetch *, unsigned long long> m_original_addresses;
++  if (bridge.full()) return false;
++  const unsigned start = m_arbitration_metadata.last_borrower() + 1;
++  for (unsigned n = 0; n < width; ++n) {
++    const unsigned lane = (start + n) % width;
++    auto *port = m_sub_partition[lane];
++    if (port->L2_dram_queue_empty()) continue;
++    auto *request = port->L2_dram_queue_top();
++    if (!m_config->uses_eventlab(request->get_addr()) || !can_issue_to_dram(lane))
++      continue;
++    bridge.push(request);
++    port->L2_dram_queue_pop();
++    request->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE, now);
++    m_arbitration_metadata.borrow_credit(lane);
++    return true;
++  }
++  return false;
+ }
+
+@@ -284,4 +323,5 @@
+         can_issue_to_dram(spid)) {
+       mem_fetch *mf = m_sub_partition[spid]->L2_dram_queue_top();
++      if (m_config->uses_eventlab(mf->get_addr())) continue;
+       if (m_dram->full(mf->is_write())) break;
+
+@@ -346,4 +386,5 @@
+         can_issue_to_dram(spid)) {
+       mem_fetch *mf = m_sub_partition[spid]->L2_dram_queue_top();
++      if (m_config->uses_eventlab(mf->get_addr())) continue;
+       if (m_dram->full(mf->is_write())) break;
+
+@@ -517,4 +558,6 @@
+   if (!m_L2_dram_queue->full() && !m_icnt_L2_queue->empty()) {
+     mem_fetch *mf = m_icnt_L2_queue->top();
++    const bool bypass = m_config->uses_eventlab(mf->get_addr()) &&
++                        m_config->hbf_l2_policy == 0;
+     if (!m_config->m_L2_config.disabled() &&
+         ((m_config->m_L2_texure_only && mf->istexture()) ||
+@@ -523,4 +566,12 @@
+       bool output_full = m_L2_icnt_queue->full();
+       bool port_free = m_L2cache->data_port_free();
++      if (bypass && !output_full && port_free) {
++        // A bypass still consumes the L2 input port and this cycle's ROP slot.
++        m_icnt_L2_queue->pop();
++        m_L2_dram_queue->push(mf);
++        mf->set_status(IN_PARTITION_L2_TO_DRAM_QUEUE,
++                       m_gpu->gpu_tot_sim_cycle + m_gpu->gpu_sim_cycle);
++        return;
++      }
+       if (!output_full && port_free) {
+         std::list<cache_event> events;

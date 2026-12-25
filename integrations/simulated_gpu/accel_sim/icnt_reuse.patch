@@ -86,7 +86,7 @@ diff --git a/src/gpgpu-sim/gpu-sim.cc b/src/gpgpu-sim/gpu-sim.cc
 +    probe.owned = outstanding;
 +  }
 +}
- #include "hbf_system.h"
+ #include "hbf_eventlab_bridge.h"
  #include "shader.h"
  #include "stat-tool.h"
 @@ -1649,6 +1663,7 @@
@@ -129,21 +129,15 @@ diff --git a/src/gpgpu-sim/gpu-sim.cc b/src/gpgpu-sim/gpu-sim.cc
      // pop from memory controller to interconnect
      for (unsigned i = 0; i < m_memory_config->m_n_mem_sub_partition; i++) {
        mem_fetch *mf = m_memory_sub_partition[i]->top();
-@@ -2200,12 +2230,14 @@
+@@ -2007,6 +2007,8 @@
    partiton_replys_in_parallel += partiton_replys_in_parallel_per_cycle;
  
    if (clock_mask & DRAM) {
 +    ProbeTimer timer(4);
-     // Clock every HBF stack exactly once, then let memory partitions drain and
-     // inject in a GPU-wide rotating order.  Advance the cursor only after an
-     // actual admission so periodic device service cannot phase-lock priority.
-     if (m_memory_config->hbf_enabled && m_hbf_system &&
-         m_memory_config->m_n_mem > 0) {
-       m_hbf_system->cycle_at(dram_time - m_config.dram_period);
+     if (eventlab) {
+       eventlab->advance(dram_time - m_config.dram_period);
 +      ProbeTimer timer(3);
-       const unsigned partition_count = m_memory_config->m_n_mem;
-       const unsigned start = m_hbf_partition_rr_next % partition_count;
-       bool admitted = false;
+       const unsigned count = m_memory_config->m_n_mem;
 @@ -2246,6 +2278,7 @@
    // L2 operations follow L2 clock domain
    unsigned partiton_reqs_in_parallel_per_cycle = 0;
@@ -205,29 +199,29 @@ diff --git a/src/gpgpu-sim/l2cache.cc b/src/gpgpu-sim/l2cache.cc
 --- a/src/gpgpu-sim/l2cache.cc
 +++ b/src/gpgpu-sim/l2cache.cc
 @@ -44,6 +44,7 @@
- #include "gpu-sim.h"
+ #include "hbf_eventlab_bridge.h"
  #include "histogram.h"
  #include "l2cache.h"
 +#include "replay_probe.h"
  #include "l2cache_trace.h"
  #include "mem_fetch.h"
  #include "mem_latency_stat.h"
-@@ -252,6 +253,7 @@
-     if (m_sub_partition[p]->dram_L2_queue_full()) continue;
-     mem_fetch *mf_return = m_hbf_system->pop_return_for(global_spid);
-     if (!mf_return) continue;
+@@ -246,6 +246,7 @@
+     if (port->dram_L2_queue_full()) continue;
+     auto *response = bridge.pop_return_for(port->get_id());
+     if (!response) continue;
 +    if (probe.audit) { --probe.owned; probe.moved = true; }
-     if (mf_return->get_access_type() == L1_WRBK_ACC ||
-         mf_return->get_access_type() == L2_WRBK_ACC) {
-       set_done(mf_return);
-@@ -279,6 +281,7 @@
-     if (m_hbf_system->full(mf->get_addr(), mf->is_write())) continue;
-     m_sub_partition[spid]->L2_dram_queue_pop();
-     m_hbf_system->push(mf);
+     const auto kind = response->get_access_type();
+     if (kind == L2_WRBK_ACC || kind == L1_WRBK_ACC) {
+       set_done(response);
+@@ -265,6 +266,7 @@
+     if (!m_config->uses_eventlab(request->get_addr()) || !can_issue_to_dram(lane))
+       continue;
+     bridge.push(request);
 +    if (probe.audit) { ++probe.owned; probe.moved = true; }
-     mf->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE,
-                    m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
-     m_arbitration_metadata.borrow_credit(spid);
+     port->L2_dram_queue_pop();
+     request->set_status(IN_PARTITION_DRAM_LATENCY_QUEUE, now);
+     m_arbitration_metadata.borrow_credit(lane);
 diff --git a/src/gpgpu-sim/l2cache.h b/src/gpgpu-sim/l2cache.h
 --- a/src/gpgpu-sim/l2cache.h
 +++ b/src/gpgpu-sim/l2cache.h
@@ -237,8 +231,8 @@ diff --git a/src/gpgpu-sim/l2cache.h b/src/gpgpu-sim/l2cache.h
   public:
 +  bool no_local_work() const { return m_dram_latency_queue.empty() && m_dram->no_local_work(); }
    memory_partition_unit(unsigned partition_id, const memory_config *config,
-                         class memory_stats_t *stats, class gpgpu_sim *gpu,
-                         class hbf_system_t *hbf_system = NULL);
+                         class memory_stats_t *stats, class gpgpu_sim *gpu);
+   ~memory_partition_unit();
 @@ -170,6 +171,11 @@
  
  class memory_sub_partition {

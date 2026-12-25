@@ -65,10 +65,9 @@ def run_gpu(args, out, env, workloads):
                 if mode == "native":
                     command += ["-gpgpu_hbf_enabled", "0"]
                 else:
-                    command += ["-gpgpu_hbf_channel_bw_gbps", "188",
-                                "-gpgpu_hbf_trace_level", "0"]
+                    command += ["-gpgpu_hbf_channel_bw_gbps", "188"]
                     case_env.update(args.fast_paths)
-                    case_env.update(HBF_BACKEND="eventlab", HBF_EVENTLAB_GPU_MSHRS="512",
+                    case_env.update(HBF_EVENTLAB_GPU_MSHRS="512",
                                     HBF_EVENTLAB_PRELOAD_IMAGE="1", HBF_EVENTLAB_SEED_IMAGE="0",
                                     HBF_EVENTLAB_DEVICE_CONFIG=str(out / "backend.ini"),
                                     HBF_EVENTLAB_IMAGE_PAGE_FILE=str(replay / "image-pages.txt"))

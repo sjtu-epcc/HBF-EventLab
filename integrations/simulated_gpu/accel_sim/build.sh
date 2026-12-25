@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
-# Build inside a dedicated HBF-Sim checkout prepared with upstream make bootstrap.
+# Build inside a dedicated Accel-Sim checkout and its official GPGPU-Sim checkout.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/../third_party/accel_sim.env"
 repo=$(cd "$here/../../.." && pwd)
-sim=$(realpath "${1:?usage: build.sh HBF_SIM_CHECKOUT BUILD_DIR}")
+sim=$(realpath "${1:?usage: build.sh ACCEL_SIM_CHECKOUT BUILD_DIR}")
 build=$(realpath -m "${2:?provide an EventLab build directory}")
 gpu="$sim/gpu-simulator/gpgpu-sim"
-[[ $(git -C "$sim" rev-parse HEAD) == 3415a3171d9312fac6a835bc1aa188f7aab685c0 ]] || { echo 'Unexpected HBF-Sim revision' >&2; exit 1; }
-[[ $(git -C "$gpu" rev-parse HEAD) == 6c3cf4ff32110908386d605a7034fc67666a92de ]] || { echo 'Run upstream make bootstrap at the pinned revision first' >&2; exit 1; }
+[[ $(git -C "$sim" rev-parse HEAD) == "$ACCEL_SIM_REV" ]] || { echo "Expected Accel-Sim at $ACCEL_SIM_REV" >&2; exit 1; }
+[[ $(git -C "$gpu" rev-parse HEAD) == "$GPGPU_SIM_REV" ]] || { echo "Expected GPGPU-Sim at $GPGPU_SIM_REV" >&2; exit 1; }
+# Do not mix an existing alternative memory backend with this bridge.
+if [[ -e "$gpu/src/gpgpu-sim/hbf_system.h" ]]; then
+    echo "Use a dedicated official GPGPU-Sim checkout. Found an existing HBF backend." >&2
+    exit 1
+fi
+if ! git -C "$sim" apply --reverse --check "$here/trace_address.patch" 2>/dev/null; then
+    git -C "$sim" apply "$here/trace_address.patch"
+fi
 router_patch="$here/icnt_reuse.patch"
 sm_patch="$here/sm_wait_reuse.patch"
 bp_patch="$here/backpressure_sm.patch"
@@ -53,6 +62,7 @@ export HBF_EVENTLAB_ROOT="$repo"
 export HBF_EVENTLAB_LIBRARY="$build/integrations/simulated_gpu/libhbf_eventlab_simulated_gpu.a $build/libhbf_eventlab.a"
 export CUDA_INSTALL_PATH="${CUDA_INSTALL_PATH:-/usr/local/cuda}"
 export PATH="$CUDA_INSTALL_PATH/bin:$PATH"
+export GPGPUSIM_ROOT="$gpu"
 set +u
 source "$sim/gpu-simulator/setup_environment.sh" release
 set -eu

@@ -47,7 +47,7 @@ def main():
 
     env = {key: value for key, value in os.environ.items()
            if not key.startswith("HBF_EVENTLAB_") and key != "HBF_DIAG_OUTPUT"}
-    env.update(HBF_BACKEND="eventlab", HBF_EVENTLAB_PRELOAD_IMAGE="1",
+    env.update(HBF_EVENTLAB_PRELOAD_IMAGE="1",
                HBF_EVENTLAB_SEED_IMAGE="0", HBF_EVENTLAB_GPU_MSHRS="512")
     for group in dict.fromkeys(args.groups):
         for mode in ("serial", "parallel"):

@@ -20,15 +20,28 @@ The tests run on a CPU. The `gpu_configuration_experiment` case preloads 16 page
 
 ### Build the Linux Accel-Sim executable
 
-Prepare a dedicated checkout of [HBF-Sim at 3415a31](https://github.com/jager197/accel-sim-hbf/tree/3415a3171d9312fac6a835bc1aa188f7aab685c0) and run its `make bootstrap` with its documented Linux/CUDA prerequisites. This installs its HBF changes into GPGPU-Sim at `6c3cf4f`. From HBF-EventLab, run:
+Use the official [Accel-Sim framework](https://github.com/accel-sim/accel-sim-framework/tree/3016c658f810bdae9a14bf4534ee99e9945eedae) and [GPGPU-Sim](https://github.com/accel-sim/gpgpu-sim_distribution/tree/6c3cf4ff32110908386d605a7034fc67666a92de). Their source URLs and exact revisions are in [third_party/accel_sim.env](third_party/accel_sim.env). The CPU adapter has no simulator checkout requirement.
 
-```sh
+Install the Linux CUDA toolkit, C++17 compiler, CMake, Git, Make, Bison, Flex, makedepend, zlib and OpenGL development files. Use paths without spaces. From the EventLab root in Bash, choose a new directory and run:
+
+```bash
+export SIM_ROOT="$PWD/build-accel-sim"
+export CUDA_INSTALL_PATH=/usr/local/cuda
+export PATH="$CUDA_INSTALL_PATH/bin:$PATH"
+bash integrations/simulated_gpu/accel_sim/prepare.sh "$SIM_ROOT"
 bash integrations/simulated_gpu/accel_sim/build.sh "$SIM_ROOT" "$PWD/build-sim-gpu"
+source "$SIM_ROOT/gpu-simulator/setup_environment.sh" release
 ```
 
-The script applies the EventLab hooks to that external checkout, installs the bridge sources into it, builds the two EventLab static libraries with position-independent code and links them into the simulator. Use paths without spaces for these two checkouts and the Make build. The trace-driven executable is `$SIM_ROOT/gpu-simulator/bin/release/accel-sim.out`.
+Run `prepare.sh` once. It clones both repositories and checks out the pinned revisions. The official environment script also fetches pybind11 on first use. The build script patches the dedicated checkouts, builds EventLab with position-independent code and links it into GPGPU-Sim. Repeat the build step after changes to EventLab. Use a fresh checkout when changing the patch set. The executable is `$SIM_ROOT/gpu-simulator/bin/release/accel-sim.out`. Source the release environment in each replay shell so the executable loads the patched simulation library.
 
-The bridge implementation and controller come from the [unified configuration snapshot](https://github.com/sjtu-epcc/HBF-EventLab/tree/d32959113553ed9b38eb02bb10f3b85cb01f74e5). The interface header and five-file upstream patch derive from the collaborator's [original integration](https://github.com/geek-xiaoshuaiji/HBF-EventLab/tree/8fb8842e76cffed4ec9d268a3451e4c4a872803e/integration/accel_sim). The placement and write-coverage helpers retain their upstream notices in `third_party/hbf_sim/`.
+### Request routing
+
+Set `-gpgpu_hbf_enabled 1` to connect the EventLab bridge. The default value 0 keeps the ordinary GPU memory path. Requests within the configured base and size go to EventLab. Other addresses stay on DRAM. The bridge advances once per DRAM tick, shares partition credits with DRAM and returns each response to its source subpartition. Set `-gpgpu_hbf_l2_policy` to 0 for bypass or 1 for cached access.
+
+Both `-gpgpu_hbf_stack_map` and `-gpgpu_hbf_placement_mode` accept 0 for round-robin pages and 1 for equal contiguous ranges. The latter divides each stack by its channel count. For archived replay configurations, the parser accepts the old media timing and trace settings as inactive options. Device timing comes from the EventLab INI. Use `HBF_EVENTLAB_TRACE` to record requests.
+
+The bridge and controller build on the [unified EventLab configuration](https://github.com/sjtu-epcc/HBF-EventLab/tree/d32959113553ed9b38eb02bb10f3b85cb01f74e5) and the [original bridge interface](https://github.com/geek-xiaoshuaiji/HBF-EventLab/tree/8fb8842e76cffed4ec9d268a3451e4c4a872803e/integration/accel_sim).
 
 See the [GPT-2 experiment](../../experiments/simulated_gpu/gpt2/README.md) for the workload, configuration and replay checks.
 
