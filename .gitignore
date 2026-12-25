@@ -31,3 +31,4 @@ shared-replay*.zip
 /experiments/simulated_gpu/latency_validation/results/
 /experiments/simulated_gpu/runtime/backend/result/
 /experiments/simulated_gpu/runtime/qwen/result/
+/experiments/simulated_gpu/hbm_cache/reference/
